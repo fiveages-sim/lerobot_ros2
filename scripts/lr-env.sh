@@ -4,12 +4,11 @@
 LR_ENV_DEFAULT_BACKEND="uv"
 LR_ENV_DEFAULT_CONDA_NAME="lerobot-ros2"
 LR_ENV_DEFAULT_UV_VENV=".venv"
-# 训练专用环境（numpy 2 + PyPI lerobot）。只在要跑官方训练脚本时建。
-# 与主环境 (.venv) 分开，因为 lerobot 0.5.x 强制 numpy>=2，会破坏 cv_bridge
-# 与系统 OpenCV —— 而编排/采集/导出都要 numpy 1.x。
+# 独立训练/导出环境；setup-infer-env 可补齐在线推理接口。
+# NumPy 2 与系统 cv_bridge ABI 不兼容，不能与编排环境混装。
 LR_ENV_DEFAULT_UV_TRAIN_VENV=".venv-train"
 # lerobot 版本：与 README / .fa-env.toml.example 保持一致（0.5.1）。
-# 0.5.x 强制 numpy>=2，只能装在 .venv-train；主 .venv 用 submodule 的旧版。
+# SDG 用 .venv-train 安装 PyPI 版本；纯编排 .venv 不要求 LeRobot。
 LR_ENV_DEFAULT_LEROBOT_VERSION="0.5.1"
 
 LR_ENV_BACKEND_OVERRIDE="${LR_ENV_BACKEND_OVERRIDE:-}"

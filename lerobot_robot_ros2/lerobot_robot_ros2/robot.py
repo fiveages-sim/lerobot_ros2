@@ -345,16 +345,9 @@ class ROS2Robot(Robot):
             joint_efforts = joint_state["efforts"]
             self._refresh_joint_index_cache(joint_names)
 
-            # 用**机器人实际报的关节名**，而不是 config 里的列表。
-            #
-            # config.ros2_interface.joint_names 的默认值是占位符
-            # （body_joint1/left_joint1/... 共 20 个假名字），源码注释写着
-            # "未使用，预留"，但这里却在遍历它 —— 结果 G1D（实际关节名是
-            # waist_yaw_joint / left_shoulder_pitch_joint / ...）一个都对不上，
-            # observation.state 全被填 0，策略拿到的关节状态完全错误。
-            #
-            # 规则：只有配置里的名字**能在机器人上报的关节里找到**时才用配置
-            # （那是用户明确要求只看某几个关节的场景）；否则用实际全量。
+            # 配置列表与上报关节有交集时使用配置顺序，否则回退到实际关节。
+            # 部分匹配时，缺失关节会在下方告警并填零；调用方仍需核验
+            # observation schema，不能把占位名称或零值当作有效反馈。
             configured = list(getattr(self.config.ros2_interface, "joint_names", []) or [])
             if configured and (set(configured) & set(joint_names)):
                 targets = configured
@@ -537,14 +530,13 @@ class ROS2Robot(Robot):
     
     def disconnect(self) -> None:
         """Disconnect from the robot and cleanup resources."""
-        if not self.is_connected:
-            raise DeviceNotConnectedError(f"{self} is not connected")
-        
-        # Disconnect cameras
+        # SIGINT may disconnect one camera before cleanup begins. Do not let
+        # aggregate is_connected skip cleanup of the remaining resources.
         for cam in self.cameras.values():
-            cam.disconnect()
-        
-        # Disconnect ROS 2 interface
-        self.ros2_interface.disconnect()
+            if cam.is_connected:
+                cam.disconnect()
+
+        if self.ros2_interface.is_connected:
+            self.ros2_interface.disconnect()
         
         logger.info(f"Disconnected {self}")

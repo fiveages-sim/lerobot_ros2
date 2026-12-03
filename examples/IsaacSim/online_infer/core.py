@@ -1,18 +1,9 @@
 #!/usr/bin/env python3
-"""
-在线控制示例：加载训练好的 checkpoint（ACT 或 Diffusion Policy），用实时观测生成动作并发送给 ROS2 机器人。
+"""Online policy loop for the configurable IsaacSim launcher.
 
-假设你用本仓库录制了数据集（键名、相机、关节等一致），这里复用同样的
-robot/camera 配置。若你的话题/关节名不同，请按需修改下面的 ROS2 配置。
-
-用法示例：
-    python "examples/Cr5_ACT/Simulation Inference.py" \
-  --dataset dataset/grasp_raw_1769487425_lerobot_v2 \
-  --train-config outputs/2026-01-27/08-26-17_act/checkpoints/last/pretrained_model/train_config.json \
-  --checkpoint outputs/2026-01-27/08-26-17_act/checkpoints/last \
-  --device cuda \
-  --hz 30
-
+Run examples/IsaacSim/inference.py with --robot, --task, --dataset and
+--train-config. Robot/camera configuration comes from the selected profile;
+see docs/TRAINING_AND_INFERENCE.md for the G1D reference workflow.
 """
 
 from __future__ import annotations
@@ -128,13 +119,8 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=100,
         help="覆盖 checkpoint 的 n_action_steps：一次预测后连续执行多少帧再回读观测。"
-             "**必须 ≥ 策略从当前观测到「关键动作」的帧数**，否则那个动作根本不在"
-             "队列里、永远执行不到。"
-             "实测本任务（G1D 试管）：策略在 obs=起点时第 49 帧才合爪，"
-             "n_action_steps=25 → 本轮最小 x 只到 2.0647（够不到 1.99），"
-             "夹爪在队列边界反复开合，任务必然失败；"
-             "n_action_steps=100（=chunk_size）→ 一把完成抓取+交接+插管。"
-             "默认 100；设 0 = 用 checkpoint 原值（通常是 1，会死锁）。",
+             "默认 100（参考任务设置）；设 0 使用 checkpoint 原值。"
+             "应按策略、控制频率和闭环反馈需求验证，不同任务不保证适用同一值。",
     )
     parser.add_argument(
         "--settle-s",
@@ -628,23 +614,10 @@ def init_inference(args) -> tuple[TrainPipelineConfig, LeRobotDatasetMetadata, t
     policy.to(args.device)
     policy.eval()
 
-    # ---- 关键：提高 n_action_steps ----
-    #
-    # checkpoint 里存的是 n_action_steps=1（训练脚本的默认值），配合
-    # chunk_size=100 意味着"预测 100 帧、只执行第 0 帧、然后重新预测"。
-    #
-    # 实测这会导致**死锁**（见 docs/DEBUG_LOG.md 第 16 节）：
-    #   运控稳态残差 r≈2.5mm（current_pose 恒落后指令目标）
-    #   策略每帧增量  d≈1.66mm（训练数据真实量级）
-    #   target_new = current_pose + d = target_old - 2.5 + 1.66
-    #              = target_old - 0.84mm   ← 目标每帧倒退！
-    # 结果 800 帧目标只净动 8.5mm，方向还被下垂噪声主导（cos=-0.96）。
-    #
-    # 修法：一次预测、连续执行 N 帧不回读观测。执行的是 chunk 内的**绝对序列**，
-    # 不受残差反馈影响。实测单 chunk 净跨度 100mm+，足够走完 25cm 任务。
-    #
-    # 注意 `select_action` 内部有 action queue：队列空才重新预测。
-    # 所以只需设好 config，不需要在外面自己维护队列。
+    # 覆盖一次预测连续执行的步数，并限制在 chunk_size 内。
+    # 较长队列减少重预测次数，但也延迟外部反馈；参数需按当前策略与
+    # 控制频率验证。参考任务采用 100，不代表其他任务必须执行整段。
+    # select_action 自带 action queue，队列耗尽后才重新预测。
     override = getattr(args, "n_action_steps", None)
     if override is not None and override > 0:
         old = policy.config.n_action_steps
@@ -668,18 +641,9 @@ def init_inference(args) -> tuple[TrainPipelineConfig, LeRobotDatasetMetadata, t
 
     action_names = meta.features.get("action", {}).get("names", [])
 
-    # ---- 自检：n_action_steps 是否覆盖得到「关键动作」 ----
-    #
-    # 这是本任务最难发现的一个坑（2026-11-16 定位）：
-    # 策略在 obs=起点时，**第 49 帧**才合爪。而 n_action_steps=25 时，
-    # action queue 里只有第 0~24 帧 —— 合爪那一步**根本不在队列里**，
-    # 永远执行不到。表现是：手臂每 25 帧重算一次、只走到 x≈2.06（够不到
-    # 1.99），夹爪在队列边界反复开合，看着像"反复试探"。
-    # 设成 100（=chunk_size）后一把完成抓取+交接+插管（实测成功）。
-    #
-    # 注意：必须放在 ``action_names`` 定义之后（踩过 —— 放前面会
-    # UnboundLocalError: cannot access local variable 'action_names'）。
-    # 这里不改任何东西，只在启动时把风险明确说出来。
+    # 参考任务诊断：在数据集起始观测上估计右夹爪首次闭合帧，
+    # 检查它是否落在首个执行队列内。这不是整个闭环的成功预测；
+    # 后续重预测可能改变动作。无对应动作字段时跳过。
     _gidx_probe = (action_names.index("right_gripper.pos")
                    if "right_gripper.pos" in action_names else None)
     if _gidx_probe is not None:
@@ -873,15 +837,9 @@ def infer_action_vec(
         if img.dtype != np.uint8:
             img = (np.clip(img, 0.0, 1.0) * 255).astype(np.uint8)
 
-        # ---- 尺寸对齐到训练数据（**必须**）----
-        #
-        # 训练数据三路都是 640x480；而 G1D 的 Camera=enable 发布的 head 是
-        # 1280x720（腕部恰好是 640x480）。不 resize 的话策略看到的头部画面
-        # 是"缩放过的世界" —— 场景在画面里比例/位置全变，策略读不懂，
-        # 输出退化成原地微动甚至乱动（实测：手臂拧成麻花）。
-        #
-        # 期望尺寸从数据集 feature shape 读：observation.images.<name> =
-        # [H, W, 3]。
+        # 将图像尺寸对齐到数据集 feature shape [H, W, 3]。
+        # resize 只对齐数组形状，不会修复相机外参、视场角或宽高比变化；
+        # 这些几何条件仍需与采集配置核对。
         feat = (meta.features or {}).get(cam_key) or {}
         want_shape = feat.get("shape") or []
         if len(want_shape) >= 2:
@@ -1012,7 +970,8 @@ def bringup_control(
     这段是**推理与开环回放共用**的启动序列 —— 两条路径必须走完全相同的
     运控准备，否则工况不一致会让结果不可比。抽出来就是为了避免两边漂移。
 
-    顺序（每一步都有踩坑记录，见 docs/DEBUG_LOG.md）::
+    当前实现面向支持以下 WBC 模式命令的双臂接口。其他控制模式需先适配，
+    不能仅更换 robot key 就认为兼容。启动顺序::
 
         1. HOLD                          ← 全身模式只在 HOLD 里下发才不被覆盖
         2. ARMS_INDEPENDENT + HOME_JOINT_OFF + BASE_LOCK
@@ -1090,7 +1049,8 @@ def bringup_control(
         return _ensure_fsm(FSM_OCS2, "OCS2", timeout=timeout)
 
     # ---- 1) 先回 HOLD：只有在 HOLD 里下发的全身模式才不会被 OCS2 默认值覆盖 ----
-    _ensure_fsm(FSM_HOLD, "HOLD")
+    if not _ensure_fsm(FSM_HOLD, "HOLD"):
+        return False
 
     # ---- 2) 在 HOLD 里把全身模式一次性设好 ----
     # body 模式不发（编排也不发，保持 fsm_default = BODY_VERTICAL）。
@@ -1145,7 +1105,9 @@ def bringup_control(
         sim_time.sleep(0.1)
 
     # ---- 4) 切 OCS2（此时底盘已锁、HOME 已关、EE 目标已在实测位姿）----
-    _ensure_ocs2()
+    if not _ensure_ocs2():
+        print("[ERROR] HOLD → OCS2 未确认；持续观察 /fsm_state；若 2→3→2，检查自碰撞保护和实际加载的 info。")
+        return False
 
     # ---- 5) 再 re-apply 一遍：on_activate 会把 fsm_default 装回去 ----
     print(f"[info] OCS2 激活后重申全身模式: {boot_modes}")
@@ -1217,6 +1179,7 @@ def main() -> None:
     robot_connected = False
 
     def shutdown_handler(sig, frame) -> None:
+        nonlocal robot_connected
         print("\nInterrupt received, shutting down...")
         try:
             if robot_connected:
@@ -1225,6 +1188,7 @@ def main() -> None:
                 except Exception:
                     pass
                 robot.disconnect()
+                robot_connected = False
         finally:
             sim_time.shutdown()
         sys.exit(0)
@@ -1279,9 +1243,13 @@ def main() -> None:
     lock_ok = bringup_control(robot, args, sim_time,
                               motion_cfg=motion_cfg, want_lock=want_lock)
 
-    print("[OK] FSM=OCS2, arms enabled, base locked — starting inference loop...")
     if not lock_ok:
-        print("[WARN] 锁底盘/使能未完全确认，先跑几帧观察；若底盘漂移请中断。")
+        try:
+            sim_time.shutdown()
+        finally:
+            robot.disconnect()
+        raise RuntimeError("运控启动验收失败，未进入策略循环。请先确认 HOLD → OCS2 和控制模式。")
+    print("[OK] FSM=OCS2 and requested control modes confirmed — starting inference loop...")
 
     # ---- 运行期守护：底盘锁被冲掉就补回来 ----
     #
@@ -1351,9 +1319,16 @@ def main() -> None:
         _prof.update({"obs": 0.0, "infer": 0.0, "send": 0.0, "sleep": 0.0, "n": 0})
 
     try:
-        missing_warned = False
         while True:
             t0 = now_fn()
+            fsm_getter = getattr(robot.ros2_interface, "get_fsm_state", None)
+            if callable(fsm_getter):
+                current_fsm = fsm_getter()
+                if current_fsm != FSM_OCS2:
+                    raise RuntimeError(
+                        f"运控已离开 OCS2（FSM={current_fsm}），停止策略输出。"
+                        "请检查碰撞保护、控制器日志及其他指令源；不要持续重发 OCS2。"
+                    )
             _guard_base_lock()
 
             _t_obs = time.monotonic()
@@ -1361,13 +1336,6 @@ def main() -> None:
             _prof["obs"] += time.monotonic() - _t_obs
 
             _maybe_inject_rot6d_in_obs(raw_obs, meta)
-            if not missing_warned and USE_STATE_INPUT and "observation.state" in meta.features:
-                expected = meta.features.get("observation.state", {}).get("names", [])
-                missing = [name for name in expected if name not in raw_obs]
-                if missing:
-                    print(f"[WARN] Missing observation.state keys: {missing}")
-                missing_warned = True
-
             _t_inf = time.monotonic()
             action_vec = infer_action_vec(
                 policy=policy,

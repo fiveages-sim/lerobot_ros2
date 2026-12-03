@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# 历史环境恢复脚本：依赖未登记的 submodules/lerobot 本地目录。
+# 新机器只配编排请用 init.sh all-motion；本脚本不构成可克隆复现的安装方案。
 # 用 uv 建 lerobot_ros2 的运行时环境（精确复制 conda 的可用组合）。
 #
 # 为什么不是 `./init.sh all`
