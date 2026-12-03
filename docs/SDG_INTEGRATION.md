@@ -1,0 +1,64 @@
+# SDG 与 Isaac 内置运控接入
+
+本文面向已有部分环境的同组接手者。只做任务编排不需要先安装训练、HUG 或灵巧手环境。FaSim 的 `.cursor/skills/fasim-sdg-onboarding/` 提供智能体接入技能和只读盘点脚本；本页说明 lerobot_ros2 负责的部分。
+
+## 1. 先复用已有配置
+
+确认父仓分支、HEAD、`submodules/robot_action_composer` 和 `submodules/ros2_robot_interface` 的实际提交。当前开发参考分支为 `feature/uv`；后续以包含所需功能的已验收提交为准，不自动覆盖同事正在开发的分支。
+
+检查 `.fa-env.toml`、`.fa-env.local.toml` 中的 backend/venv/workspace。Isaac、编排和 Viser 应 source 同一份运控工作空间并使用相同 ROS domain/RMW。已有可用环境时先运行 `./init.sh doctor`；缺编排环境才执行 `./init.sh all-motion` 和 `./init.sh ros2-workspace`。
+
+当前 `.gitmodules` 没有 LeRobot 子模块；`all-motion` 也不需要它。不要将旧机器残留的 `submodules/lerobot` 或安装元数据中的 0.3.4 当成新机器的依赖基线。训练与导出的环境另行核实。
+
+## 2. 确认运控启动方式
+
+| 路径 | 资产与 hardware | 谁启动 controller manager |
+|---|---|---|
+| 当前 SDG 主链路 | `ROS=fiveages`，xacro `isaac_sim` → `IsaacSimSystem` | Isaac 的内部节点，Play 时启动 |
+| 外部运控/话题桥 | 对应 topic-based 资产，hardware 按该桥配置 | 外部 `ros2-stack`/launch |
+
+同一机器人不能同时启动两套控制器。内置路径先在 Isaac 测试 env 中用 Viser 验证关节、末端、夹爪和支持的底盘运动，之后再接编排。
+
+## 3. 新机器人需要哪些配置
+
+在 `examples/IsaacSim/robots/` 下按现有目录层次添加机器人。可以参考 Unitree/G1D 或 G1，但不要照搬机器人不支持的模式命令。
+
+| 位置 | 内容 |
+|---|---|
+| `robot.yaml` | `key`、基座刚体 prim、ROS 接口、目标/指令 TCP frame、外部栈启动开关 |
+| `task_configs/**/<task>.yaml` | task key、场景预设、runtime_defaults、task_queue 和收尾 |
+| 任务目录的 `.meta/objects/*.yaml` | 动态物体 prim 与局部 grasp frame |
+| `.meta/ros2_stack.yaml` | 任务级外部栈设置；内置路径不能被这里重新打开 |
+
+内置运控路径的 `ros2_stack.motion.required` 设为 false。执行时使用 `--no-reset --no-ensure-ros2-stack`，防止重置已经随机化的场景或启动第二套运控。
+
+`/get_entity_state` 读取动态刚体当前位姿，`/get_prim_attribute` 读取局部抓取偏移；后者还需资产内的 Prim Service 节点。`ee_target_frame` 到 `ee_command_frame` 要能通过 TF 转换。G1 无 G1D 使用的 `base_footprint`，双足站立也由独立策略负责，不能套用轮式全身控制命令。
+
+技能参数以当前 composer 的 [机器人配置](../submodules/robot_action_composer/docs/ROBOT_CONFIG.md)、[任务 YAML](../submodules/robot_action_composer/docs/TASK_CONFIG_YAML.md)、[技能参考](../submodules/robot_action_composer/docs/SKILLS_REFERENCE.md) 为准。先做 HOME/单步测试，再跑完整任务；HOME 进入状态后还要等待插值结束。
+
+## 4. 一轮联调
+
+以下为已有 G1D 试管配置的命令；新机器人替换为自己的 key 和 task。Isaac 与内部运控应已运行，当前终端激活父仓编排环境并 source 正确工作空间。
+
+```bash
+cd /path/to/lerobot_ros2
+source .venv/bin/activate
+check-isaac-pose /World/room/scene/test_tube
+motion-generation --workspace "$PWD/examples/IsaacSim" \
+  --robot unitree_g1d --task-key pick_tube_full --scene default \
+  --no-reset --no-ensure-ros2-stack
+```
+
+从 SDG 启动时，在 FaSim 的 SDG 扩展目录运行：
+
+```bash
+export LEROBOT_ROS2_DIR=/path/to/lerobot_ros2
+./scripts/sdg.sh motion --robot unitree_g1d --task sinopec_test_tube --check
+./scripts/sdg.sh motion --robot unitree_g1d --task sinopec_test_tube --scene default
+```
+
+SDG 的 task key 与编排 task key 是两套定义，映射在 FaSim 的 `motion_launch.py`。新增不一致的 key 时需补映射；`--check` 只检查启动前提，不验证 ROS 通信或任务执行成功。
+
+验收要求：物体实时查询与 TF 正常、技能执行完成、物体确实放到目标位置、机器人完成收尾；进程退出 0 只能说明流程结束。排查顺序是 Isaac 扩展与资产 → SDG socket/启动参数 → 编排日志与 ROS 接口。
+
+通过后再由 SDG 验证随机化、采集、打包、质检和回放。`record_datasets.py` 的话题录制是另一条采集路径，不要把它当成当前 SDG 的后端。

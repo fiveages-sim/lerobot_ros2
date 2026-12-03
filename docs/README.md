@@ -1,5 +1,7 @@
 # 文档索引
 
+当前 SDG/Isaac 内置运控接入先读 [SDG_INTEGRATION.md](SDG_INTEGRATION.md)。已有机器人配置时从缺失环节继续，不必重装完整环境。
+
 仓库入口是根目录 [README.md](../README.md)。克隆之后先看 [SETUP.md](SETUP.md)。仿真、运控和 W2 抓取的逐步操作在飞书：[从零部署](https://lcnnwa8es0bc.feishu.cn/wiki/QjCpwrpWMiCsUbkJ8iCcN7n4ncx)。
 
 ## 上手

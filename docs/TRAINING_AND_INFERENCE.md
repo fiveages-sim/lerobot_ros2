@@ -1,307 +1,150 @@
-# LeRobot 训练与推理（已跑通）
+# SDG 数据导出、ACT 训练与仿真推理
 
-本文记录**实机验证过**的训练与推理方式，环境为 lerobot 0.5.1 / numpy 2.2.6 /
-torch 2.7.1+cu128 / RTX 4090。
+G1D 参考流程，2026-12-02。完整资产与采集部署见 FaSim-Isaac 的 `docs/SDG_HANDBOOK.md`；本页维护 lerobot_ros2 侧可直接使用的命令。既往 G1D 闭环有成功记录，本次只做离线与脚本验证；G1 不在此闭环验收范围。
 
----
+## 10. 导出 LeRobot 数据集
 
-## 1. 环境：为什么有两个 venv
-
-| 环境 | numpy | lerobot | 用途 |
-|---|---|---|---|
-| `.venv` | **1.26.4** | 0.3.4（旧 submodule editable） | 编排 / 采集 / 导出 / 数据处理 |
-| `.venv-train` | **2.0~2.2** | **0.5.1（PyPI）** | 只跑训练与推理 |
-
-`lerobot 0.5.x` 强制 `numpy>=2.0.0,<2.3.0`；而系统 `cv_bridge` 按 numpy 1.x ABI
-编译，升到 2.x 会破坏头相机采集（`sdg.sh capture` 的 head 相机直接没图）。
-两者不能共存，所以拆开。
+### 10.1 准备可复现的环境
 
 ```bash
-# 创建训练环境（首次）
 cd ~/lerobot_ros2
 ./init.sh setup-train-env
+./init.sh setup-infer-env
 ```
 
-> **在 Cursor 内置终端执行时**要覆盖 `UV_CACHE_DIR`：
-> ```bash
-> env UV_CACHE_DIR="$HOME/.cache/uv" ./init.sh setup-train-env
-> ```
-> 否则 uv 把包写到 `/tmp/cursor-sandbox-cache/...`，`.venv-train` 永远是 100K 空壳。
+第一条创建独立环境并安装 Torch 2.7.1/cu128、LeRobot 0.5.1；第二条给该环境补齐本地 ROS interface、composer 配置读取和机器人／相机插件。第二条是本版新增入口，旧分支先更新父仓代码。
 
-验证：
+composer 的包声明仍约束 NumPy 1.x；推理只复用其配置模块，本入口用 `--no-deps` 安装本地接口包，避免把训练环境降回 NumPy 1.x，也避免从 PyPI 安装 ROS 消息包。这是现阶段兼容方案，不能把整个 composer 的 NumPy 2 支持视为已完成。
 
 ```bash
-.venv-train/bin/python -c "
-import numpy, torch, lerobot
-print('numpy  ', numpy.__version__)     # 2.0~2.2
-print('lerobot', lerobot.__version__)   # 0.5.1
-print('torch  ', torch.__version__, torch.cuda.is_available())
-"
+env -u PYTHONPATH .venv-train/bin/python - <<'PY'
+import importlib.metadata as m
+import numpy, torch
+print('numpy:', numpy.__version__, numpy.__file__)
+print('torch:', torch.__version__, 'cuda:', torch.cuda.is_available())
+print('lerobot:', m.version('lerobot'))
+PY
 ```
 
-> ⚠️ `.venv-train` **不要** `source /opt/ros/jazzy/setup.bash` ——
-> 那会把系统 numpy 1.26 塞进 PYTHONPATH，破坏训练依赖。
+参考机为 NumPy 2.2.6、Torch 2.7.1+cu128、LeRobot 0.5.1。训练和离线导出清除当前进程的 ROS `PYTHONPATH`；在线推理则必须 source ROS，见第 12 节。
 
----
+### 10.2 先筛选，再导出
 
-## 2. 数据：LeRobot v3.0 数据集
+任务目录传给 `export` 会收集其中的会话，不只是刚才 10 轮。若有历史批次，先整理成独立待导出目录，或逐条导出；不要混入 smoke、不同相机参数或另一机器人数据。自动过滤会跳过显式失败／损坏会话，但历史手工数据仍要人工检查任务结果。
 
-训练吃的是 LeRobot 格式。用 sdg 导出：
+以下目标使用新名字，保留既有 v2 数据集：
 
 ```bash
 cd ~/FaSim-Isaac/exts/fasim.replicator.sdg
-
-# 会话 → LeRobot（--action-space absolute 是最稳的起点）
-./scripts/sdg.sh export ~/fasim_data/unitree_g1d/sinopec_test_tube/run_04 \
-    --out ~/lerobot_datasets/tube_smoke \
-    --action-space absolute
-
-# 必做校验：能否被官方 loader 加载
-./scripts/sdg.sh export-check ~/lerobot_datasets/tube_smoke
-# 必须看到 ✅ 数据集可被 LeRobotDataset 正常加载
+env -u PYTHONPATH ./scripts/sdg.sh export \
+  "$HOME/fasim_data/unitree_g1d/sinopec_test_tube" \
+  --out "$HOME/lerobot_datasets/unitree_g1d_tube_repro" \
+  --repo-id unitree_g1d_tube_repro --robot-type unitree_g1d \
+  --fps 20 --action-space ee_absolute_gripper \
+  --lerobot-python "$HOME/lerobot_ros2/.venv-train/bin/python" -y
+env -u PYTHONPATH ./scripts/sdg.sh export-check \
+  "$HOME/lerobot_datasets/unitree_g1d_tube_repro" \
+  --repo-id unitree_g1d_tube_repro --video-backend pyav \
+  --lerobot-python "$HOME/lerobot_ros2/.venv-train/bin/python"
 ```
 
-`--action-space` 三选：
+不要用 `--allow-mismatch` 掩盖批次不一致，也不要无意加 `--overwrite`。没有完整原始相机帧的旧包不能凭 `episode.npz` 还原三路视频。
 
-| 选项 | action 内容 | 什么时候用 |
-|---|---|---|
-| `absolute`（默认） | `joint_pos_cmd` 绝对关节指令 | 推荐起点；部署直接输出目标角，无累积误差 |
-| `delta` | `joint_pos[t+1] - joint_pos[t]` | 对齐用 delta 的外部数据集，便于混训 |
-| `ee_delta` | 末端相邻增量 14 维 | 想学任务空间（需 IK 执行） |
+该 G1D 推理链路要求 `ee_absolute_gripper`：16 维双臂末端绝对位姿（位置及 xyzw 四元数）加左右夹爪开关量，0 为闭合、1 为张开。默认 `absolute` 是关节指令，不能拿来喂当前末端推理接口。换机器人后必须重新核对动作 frame、顺序和夹爪语义。
 
----
+当前 `export-check` 支持 `--video-backend pyav`，默认也为 PyAV，与参考训练一致。本机默认 TorchCodec 曾因与 Torch 的二进制不兼容导致检查失败；这不代表视频文件损坏。
 
-## 3. 训练
+### 10.3 已有 G1D v2 基线
 
-### 3.1 已验证的命令
+| 项目 | 核对值 |
+|---|---|
+| 数据集 | `~/lerobot_datasets/g1d_tube_v2`，LeRobot v3.0 |
+| 数据量 | 131 episodes，83,420 frames，20 fps |
+| 状态／动作 | 32 维关节状态／16 维 EE＋夹爪 action |
+| 图像 | head、wrist_left、wrist_right，640×480 |
+| 训练产物 | `~/act_runs/g1d_tube_v2_80k` |
+| 最后 checkpoint | `checkpoints/last → 080000` |
+
+新采集数据不会自动与该基线相同。数据还保存 EE 和物体等诊断字段，不等于策略一定消费所有字段；以模型和推理观测构建为准。
+
+## 11. ACT 训练 80k
+
+以下命令以已验证的 v2 数据集为输入，输出到新目录。新数据改 `dataset.repo_id` 和 `dataset.root` 两项，输出目录也另起名字。
 
 ```bash
 cd ~/lerobot_ros2
-source .venv-train/bin/activate
-
-python -m lerobot.scripts.lerobot_train \
-  --dataset.repo_id=tube_smoke \
-  --dataset.root=$HOME/lerobot_datasets/tube_smoke \
+env -u PYTHONPATH .venv-train/bin/python -m lerobot.scripts.lerobot_train \
+  --dataset.repo_id=g1d_tube_v2 \
+  --dataset.root="$HOME/lerobot_datasets/g1d_tube_v2" \
   --dataset.video_backend=pyav \
-  --policy.type=act \
-  --policy.chunk_size=100 \
-  --policy.n_action_steps=1 \
-  --policy.push_to_hub=false \
-  --output_dir=$HOME/act_runs/tube_v1 \
-  --batch_size=8 \
-  --num_workers=4 \
-  --steps=3000 \
-  --save_freq=1000 \
-  --eval_freq=0 \
-  --wandb.enable=false
+  --dataset.image_transforms.enable=false \
+  --policy.type=act --policy.device=cuda --policy.use_amp=false \
+  --policy.chunk_size=100 --policy.n_action_steps=1 \
+  --policy.optimizer_lr=0.00001 --policy.optimizer_lr_backbone=0.00001 \
+  --policy.optimizer_weight_decay=0.0001 --policy.push_to_hub=false \
+  --batch_size=8 --num_workers=4 --steps=80000 --seed=1000 \
+  --save_freq=10000 --log_freq=200 --eval_freq=0 --wandb.enable=false \
+  --output_dir="$HOME/act_runs/g1d_tube_v2_80k_repro"
 ```
 
-### 3.2 两个**必需**的参数（不加会失败）
+参数以已有 `080000/pretrained_model/train_config.json` 为依据。首次可把 steps／save_freq 改为 20、输出另存 smoke 目录，只验证数据、GPU 和反向传播链路，不能用这份 smoke 权重验收任务成功。正式训练前确认磁盘与显存；训练中 loss 下降不能替代闭环测试。
 
-| 参数 | 不加的后果 |
-|---|---|
-| `--policy.push_to_hub=false` | `ValueError: 'policy.repo_id' argument missing`<br>默认 `true`，会校验推 HuggingFace Hub 的 repo_id |
-| `--dataset.video_backend=pyav` | DataLoader worker 崩溃：`torchcodec` 加载 `libavutil.so.59` 失败 |
-
-**FFmpeg 坑详解**：`torchcodec` 需要与系统 FFmpeg **严格匹配**的共享库
-（libavutil 56/57/59）。本机 FFmpeg 版本对不上就加载失败，日志里会出现
-一大串 `OSError: libavutil.so.5x: cannot open shared object file`，逐版本
-（FFmpeg 4/5/6）试探 —— 那是探测噪音，不用管。指定 `pyav` 后端即可绕开。
-
-### 3.3 实测曲线
-
-```
-cfg.steps=3000    dataset.num_frames=651    dataset.num_episodes=1
-num_learnable_params=51650464 (52M)
-```
-
-| step | loss |
-|---|---|
-| 200 | 6.319 |
-| 800 | 2.016 |
-| 2000 | 1.049 |
-| **3000** | **0.598** |
-
-耗时 5:53，8.48 step/s，37 epoch。
-
-> ⚠️ **这是 1 条轨迹反复 37 个 epoch 的结果。** loss 低只说明记住了这条路径，
-> 换个初始位置大概率失败。真实数据量需要 50~200 条（ACT 论文）。
-
-### 3.4 关键超参
-
-| 参数 | 默认 | 建议 | 原因 |
-|---|---|---|---|
-| `batch_size` | 8 | 8~16 | 4090 24GB，3 路 640×480 够用 |
-| `steps` | 100000 | 20000~50000 | 数据少易过拟合 |
-| `save_freq` | 20000 | 1000~5000 | 想早点看到 ckpt |
-| `eval_freq` | 20000 | **0** | 我们没有 test split |
-| `num_workers` | 4 | 4~8 | 3 路视频解码是瓶颈 |
-| `policy.chunk_size` | 100 | 100 | ACT 论文默认 |
-| `policy.n_action_steps` | 100 | **1**（闭环最稳）/ 50（提速） | 每步重预测，避免开环漂 |
-
-### 3.5 产物
-
-```
-~/act_runs/tube_v1/
-├── checkpoints/
-│   ├── 001000/pretrained_model/   ← model.safetensors + train_config.json + 归一化 stats
-│   ├── 002000/pretrained_model/
-│   ├── 003000/pretrained_model/
-│   └── last/                      ← 指向最新
-└── train_config.json
-```
-
-约 1.8G（52M 参数 + 优化器状态）。
-
----
-
-## 4. 推理
-
-推理**只在本仓库做**（不在 sdg），原因：
-
-1. 需要 `lerobot`+`torch`（`.venv-train`，numpy 2.x），与 Isaac 进程的
-   numpy 1.x / cv_bridge 冲突，装不进 Isaac 进程
-2. 驱动应该**走运控**（OCS2 做 IK），而不是 Isaac 内部直接改关节 ——
-   这样才与真实部署一致
-3. 推理与「数采平台」职责无关
-
-仓库里已有完整实现：
-
-| 路径 | 作用 |
-|---|---|
-| `examples/IsaacSim/inference.py` | 统一推理启动器（LeRobot + ROS2） |
-| `examples/IsaacSim/online_infer/core.py` | 策略循环 + ROS2 发送（707 行） |
-| `examples/IsaacSim/online_infer/openloop_check.py` | **L2 开环验证**（只算不驱动） |
-| `lerobot_robot_ros2/.../robot.py` | `ROS2Robot.send_action()` 发 `Pose` 给运控 |
-| `examples/IsaacSim/robots/Unitree/G1D/` | G1D 的任务配置 |
-
-### 4.1 手工加载 checkpoint（已验证）
-
-```python
-from lerobot.policies.act.modeling_act import ACTPolicy   # ← 类名是 ACTPolicy
-
-p = ACTPolicy.from_pretrained(
-    "/home/fiveages/act_runs/tube_v1/checkpoints/003000/pretrained_model"
-)
-print(p.config.chunk_size, p.config.n_action_steps)   # 100 1
-```
-
-> ⚠️ **别导错符号**：`modeling_act.py` 里有两个类
-> - `ACTPolicy`（`PreTrainedPolicy` 子类，有 `from_pretrained` / `select_action`）← 用这个
-> - `ACT`（纯 `nn.Module`，内部网络）← 没有 `from_pretrained`
-
-### 4.2 推理链路
-
-```
-Isaac 渲染相机 + 关节状态
-    ↓（ROS2 话题，由 lerobot_camera_ros2 / lerobot_robot_ros2 订阅）
-obs 张量 → preprocessor 归一化 → policy.select_action() → postprocessor 反归一化
-    ↓
-ROS2Robot.send_action({"left_ee.pos.x": ..., ...})
-    ↓ geometry_msgs/Pose → /left_target /right_target
-OCS2 做 IK → 关节驱动
-```
-
-**关键：不需要自己写 IK** —— `ROS2Robot.send_action()` 把末端位姿发成
-`Pose` 消息给运控，OCS2 负责解算关节。这与 sdg 的 `live` 回放
-`drive="ee"` 模式（`live_replay.py:22`）是同一条链路。
-
-核心代码在 `online_infer/core.py`：
-
-```python
-from lerobot.policies.factory import make_policy          # :36
-train_cfg = TrainPipelineConfig.from_pretrained(...)      # :372
-policy = make_policy(cfg.policy, ds_meta=meta_obj)        # :420
-action = policy.select_action(batch)                      # :532
-robot.ros2_interface.send_fsm_command(FSM_HOLD)           # :597
-```
-
-### 4.3 启动
+结束检查：
 
 ```bash
-cd ~/lerobot_ros2/examples/IsaacSim
+readlink -f ~/act_runs/g1d_tube_v2_80k_repro/checkpoints/last
+ls ~/act_runs/g1d_tube_v2_80k_repro/checkpoints/last/pretrained_model
+```
+
+保存数据版本、训练配置、权重、归一化参数和环境版本，不只复制 `model.safetensors`。续训应使用当前 LeRobot 的 resume 参数并指向原配置，不向已有输出目录重新发起一轮新训练。
+
+## 12. 在仿真中闭环推理
+
+### 12.1 启动前检查
+
+先复现第 5 节资产／运控，再确认三路 ROS 图像。场景初态、机器人关节、末端和相机定义应与训练数据一致。关闭编排与回放，不能同时给机器人发送目标。
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
+for cam in head_camera left_hand_camera right_hand_camera; do
+  timeout 8 ros2 topic hz "/$cam/rgb"
+done
+ros2 control list_controllers -c /controller_manager
+```
+
+`topic hz` 用 timeout 停止会返回超时退出码，重点看期间是否有更新频率。推理使用 ROS 图像，三个 topic 要与机器人 profile、训练图像 key 一一对应；裁剪、视场和相机位置也必须一致，不能只看分辨率。
+
+在新终端检查实际 import，再运行：
+
+```bash
+source /opt/ros/jazzy/setup.bash
+source ~/ros2_ws/install/setup.bash
 source ~/lerobot_ros2/.venv-train/bin/activate
-
-python inference.py --robot g1d --task <task_key> \
-    --policy-path ~/act_runs/tube25/checkpoints/020000/pretrained_model
+export LEROBOT_ROS2_DISABLE_CV_BRIDGE=1
+python - <<'PY'
+import numpy, torch, rclpy, lerobot_robot_ros2, lerobot_camera_ros2
+print(numpy.__version__, numpy.__file__)
+print(torch.__version__)
+PY
+cd ~/lerobot_ros2/examples/IsaacSim
+set -o pipefail
+PYTHONUNBUFFERED=1 python inference.py \
+  --robot unitree_g1d --task pick_tube_full \
+  --dataset "$HOME/lerobot_datasets/g1d_tube_v2" \
+  --train-config "$HOME/act_runs/g1d_tube_v2_80k/checkpoints/last/pretrained_model" \
+  --n-action-steps 100 --hz 20 --clock wall \
+  2>&1 | tee /tmp/g1d-tube-infer.log
 ```
 
-> 参数以 `python inference.py --help` 为准（此命令结构已核对，但未做端到端实跑）。
+先用原有 v2／80k 验证环境，再改为新数据和新 checkpoint，避免把环境问题与训练问题混在一起。实际 Python 必须是 `.venv-train`，NumPy 来自该环境且为 2.x。这里显式关闭 cv_bridge，使用相机插件内的图像转换路径；ROS 消息仍来自已 source 的 workspace。
 
----
+### 12.2 理解这条命令的行为
 
-## 5. 三层验证
+- 当前入口始终不复位场景。开始前由人准备正确初态；传旧的 `--no-reset` 不会增加复位功能。
+- 当前 bringup 会设置双臂控制、关闭 HOME joint reference 并锁底盘。这个基准是固定底盘的双臂任务，不能据此宣称已验证移动操作策略。
+- checkpoint 中训练 `n_action_steps=1`，既往成功推理覆盖为 100。100 步在 20 Hz 下约 5 秒，每段执行后再更新策略观测；这是分段反馈，不是每 50 ms 都重新预测。
+- 100 是该基准的经验值，不是所有 ACT 策略的要求。换任务要重新测反馈延迟和动作连续性，不能把“低于某帧数必失败”写进平台规范。
+- `--clock wall` 是历史成功配置。仿真速度变化时要观察实际 RTF 和控制节拍，不要默认墙钟与仿真时间相同。
 
-| 层 | 做什么 | 命令 | 能回答 |
-|---|---|---|---|
-| **L1** | 留出帧算 MSE / loss | 训练日志 | 拟合好坏（**不能说明能用**） |
-| **L2** | 逐帧预测与真值对比，**不驱动** | `openloop_check.py` | 量级/方向/抖动对不对 |
-| **L3** | 策略→运控→新观测→循环 | `inference.py` | **真实成功率** |
-
-**顺序**：L1 → **L2（先做，成本低）** → L3。
-
-### 5.1 L2 开环验证（已实测）
-
-```bash
-cd ~/lerobot_ros2 && source .venv-train/bin/activate
-
-python examples/IsaacSim/online_infer/openloop_check.py \
-    --dataset ~/lerobot_datasets/tube_25eps \
-    --checkpoint ~/act_runs/tube25/checkpoints/020000/pretrained_model \
-    --episode 0 --start 300 --max-frames 200
-```
-
-**`--start 300` 很重要**：跳过开头静止段。静止段动作接近 0，
-预测再准也说明不了问题（会得到「真值 med=0、相关性 NaN」）。
-
-实测（25 条 / 20k 步 / loss 0.044）：
-
-| 指标 | 值 |
-|---|---|
-| MAE | **0.0057 rad**（≈0.33°） |
-| 量级 | 真值 0.1564 / 预测 0.1595 |
-| **逐维相关性** | **mean 0.996，中位 0.998，20/20 维 > 0.8** |
-| 抖动比 | 0.94x |
-
-**归一化陷阱（踩过）**：`select_action()` 只做前向，归一化在
-`PolicyProcessorPipeline` 里。漏掉后预测值是真值的 **1000 倍**、
-21.9% 饱和到 ±1。必须 `preprocessor(batch)` → `select_action` →
-`postprocessor({"action": a})`。补上后 MAE 从 0.496 → 0.0057（**改善 87 倍**）。
-
-### 5.2 L3 成功判定（还缺）
-
-目前 L3 只能肉眼观察。要算成功率需要自动判定，可用 sdg 采集的
-`tracked_prims`（物体位姿）：
-
-```python
-d = ||test_tube_pos - target_hole_pos||
-ok = d < 0.02 and tube_z < rack_top_z
-```
-
----
-
-## 6. 常见问题
-
-| 现象 | 原因 | 解决 |
-|---|---|---|
-| `No module named lerobot.scripts.train` | 0.5.1 改了脚本名 | 用 `lerobot.scripts.lerobot_train` |
-| `'policy.repo_id' argument missing` | `push_to_hub` 默认 true | 加 `--policy.push_to_hub=false` |
-| DataLoader worker 崩溃 + `libavutil.so.59` | torchcodec 缺匹配 FFmpeg | 加 `--dataset.video_backend=pyav` |
-| `ACT has no attribute from_pretrained` | 导入错符号 | 用 `ACTPolicy`，不是 `ACT` |
-| `.venv-train` 只有 100K | Cursor 沙箱重定向 UV_CACHE_DIR | `env UV_CACHE_DIR="$HOME/.cache/uv" ./init.sh ...` |
-| `numpy 2.5.4` 导致装 lerobot 失败 | lerobot 0.5.1 要求 `<2.3` | 让 uv 自动解析，或手动 `numpy==2.2.6` |
-
----
-
-## 7. 与 sdg 的分工
-
-| 环节 | 工具 | 环境 |
-|---|---|---|
-| 采集 | `sdg.sh capture`（Isaac 内直采） | `.venv` + ROS |
-| 打包 / 体检 | `sdg.sh pack` / `diag` / `trim` | `.venv` |
-| 导出 LeRobot | `sdg.sh export` / `export-check` | `.venv` |
-| 训练 | `lerobot.scripts.lerobot_train` | `.venv-train` |
-| 推理 | `examples/IsaacSim/inference.py` | `.venv-train` |
-
-sdg 侧的详细说明见
-`~/FaSim-Isaac/exts/fasim.replicator.sdg/docs/ACT_TRAINING_ROADMAP.md`。
+**验收 D**：初始观测与动作维度一致、三相机持续更新、夹爪能真实夹持、完成抓取／交接／插入，日志无持续超时或掉帧。用多次不同初态记录成功数／总数，保留失败视频；单次成功与训练 loss 都不能替代成功率。

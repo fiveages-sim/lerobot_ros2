@@ -2,7 +2,7 @@
 
 LeRobot 与 ROS 2 的集成仓库。可以用 ROS 2 话题连接机器人，做数据采集和策略推理；也可以在 Isaac Sim 里按 YAML 编排任务。
 
-任务编排可以单独使用：`ros2-stack` 启动运控和导航，`motion-generation` 按任务文件依次执行技能。灵巧手抓取是可选项，参考实现是 FiveAges W2 加 Wuji Hand2。它既能开一个网页调试界面，也能作为同一次任务里「导航靠近后再抓」的一步。没有这份抓取配置的机器人，仍然只跑编排。
+任务编排可以单独使用：`motion-generation` 按任务文件依次执行技能。运控可由 Isaac 内部节点启动，或在外部使用 `ros2-stack`；同一机器人只选择一种控制器启动方式。灵巧手抓取是可选项，参考实现是 FiveAges W2 加 Wuji Hand2。它既能开一个网页调试界面，也能作为同一次任务里「导航靠近后再抓」的一步。没有这份抓取配置的机器人，仍然只跑编排。
 
 从零把仿真、运控和这条任务跑起来的逐步说明（含部署时会遇到的报错）在飞书：[仿真任务编排与灵巧手抓取：从零部署](https://lcnnwa8es0bc.feishu.cn/wiki/QjCpwrpWMiCsUbkJ8iCcN7n4ncx)。本文是仓库入口。
 
@@ -43,7 +43,7 @@ git submodule update --init \
 | ROS 2 | Jazzy。编排和抓取使用系统里的 `rclpy` |
 | Python | 父环境 3.12。HUG 单独使用 3.10，由脚本创建 |
 | 环境工具 | [uv](https://docs.astral.sh/uv/)（默认）或 Conda |
-| 仿真 | Isaac Sim 6.0.1 到 6.2.0，以及 FaSim-Isaac。只做实机录制可以不装 |
+| 仿真 | 当前 SDG/内部运控链路使用 Isaac Sim 6.2.0 及以上和 FaSim-Isaac；旧示例的 6.0/6.1 记录不代表该链路兼容。只做实机录制可以不装 |
 | 运控 | 已编译的 ROS 2 工作空间。W2 参考目录是 `~/fa_w2_ws`，以你机器上的路径为准 |
 | 导航 | `ros-jazzy-navigation2`、`ros-jazzy-nav2-bringup`，并与 `ros-jazzy-behaviortree-cpp` 版本对齐 |
 | 灵巧手推理 | NVIDIA 驱动和 CUDA。只跑编排可以不装 |
@@ -82,19 +82,21 @@ source .venv/bin/activate
 submodules/hug/assets/mano_models/models/MANO_RIGHT.pkl
 ```
 
-录制或策略推理再执行 `./init.sh install-lerobot`（菜单里的 5 或 7）。这条会把当前环境的 NumPy 升到 2，之后不要再用这个环境采头相机。
+录制或策略推理需要 LeRobot 与插件。SDG 使用独立环境：`./init.sh setup-train-env` 创建训练／导出环境，`./init.sh setup-infer-env` 补齐推理接口。不要在纯编排环境执行 `install-lerobot`，它会升级 NumPy。
 
-交互菜单是 `./init.sh`：
+`./init.sh` 的交互菜单支持方向键选择；非交互脚本使用命令名，不依赖菜单编号：
 
-| 菜单 | 作用 |
-|------|------|
-| 1 | 检出编排和灵巧手子模块。不递归克隆 retarget 里的仿真仓库 |
-| 4 | 只安装任务编排 |
-| 6 | 一键：编排子模块、环境、安装 |
-| i / h / g | 抓取界面、HUG 环境、一键编排加抓取 |
-| 5 / 7 | LeRobot 插件。会安装 NumPy 2 |
-| 10 | 把运控工作空间写进环境激活脚本 |
-| d | 检查缺什么，不安装 |
+| 命令 | 作用 |
+|---|---|
+| `submodules` | 勾选需初始化的子模块，默认 core |
+| `install-checked` | 为已检出的子模块安装相应依赖 |
+| `all-motion` | 编排子模块、环境和安装 |
+| `all-grasp` | 编排加抓取 extras 与 HUG |
+| `setup-train-env` | 独立训练／导出环境 |
+| `setup-infer-env` | 为独立环境补齐本地推理接口 |
+| `all` | 编排环境加独立训练环境 |
+| `ros2-workspace` | 配置实际运控工作空间 |
+| `doctor` | 检查缺失项，不安装 |
 
 分步说明见 [docs/SETUP.md](docs/SETUP.md)。
 
@@ -110,7 +112,7 @@ git submodule update --init -- \
   submodules/ros2_robot_interface \
   submodules/robot_action_composer
 
-uv venv --python 3.12 --system-site-packages .venv
+uv venv --python 3.12 .venv
 source .venv/bin/activate
 
 # 本地包必须 --no-deps，否则会到 PyPI 上找 rclpy
@@ -149,19 +151,19 @@ which motion-generation
 
 ### 任务编排
 
-```bash
-cd examples/IsaacSim
-ros2-stack launch --robot <robot_key>
-```
-
-另一个已经激活同一环境的终端：
+先确认控制器由谁启动。**Isaac 内置运控**：在 FaSim 中打开配置好的场景，选择 `ROS=fiveages`，Play 后确认控制器 active。然后在已激活编排环境的终端运行：
 
 ```bash
-cd examples/IsaacSim
-motion-generation
+motion-generation --workspace "$PWD/examples/IsaacSim" \
+  --robot <robot_key> --task-key <task_key> --scene <scene_key> \
+  --no-reset --no-ensure-ros2-stack
 ```
 
-菜单里选择机器人、任务和场景。这一步不需要 HUG、MANO 或 `wuji-sdk`。`<robot_key>` 与 `examples/IsaacSim/robots/<Robot>/robot.yaml` 里的 `key` 一致，例如 `fiveages_w2`。
+将占位符替换为配置中的 key。此路径的机器人配置应关闭外部 motion 栈自动启动。`--no-reset` 保留正在运行的场景与随机化结果。
+
+**外部运控**：只有场景明确使用 topic-based 硬件桥、且没有内部 controller manager 时，才先执行 `ros2-stack launch --robot <robot_key>`，再运行编排。下面的 W2/Wuji 例子属于该路径。
+
+这一步不需要 HUG、MANO 或 `wuji-sdk`。接入与验收步骤见 [SDG 与内置运控接入](docs/SDG_INTEGRATION.md)。
 
 ### 参考例子：W2 导航后用 Wuji 抓取
 

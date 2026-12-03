@@ -4,7 +4,7 @@
 
 | 路径 | 做什么 | 不包含 |
 |------|--------|--------|
-| **任务编排** | `ros2-stack` 起运控，`motion-generation` 按 YAML 跑技能序列 | HUG、MANO、手型 retarget |
+| **任务编排** | 复用 Isaac 内部运控，或用 `ros2-stack` 起外部运控；`motion-generation` 按 YAML 跑技能序列 | HUG、MANO、手型 retarget |
 | **灵巧手抓取（可选）** | `grasp-generation` 手动 Viser，或技能 `dex_hand.auto_grasp` 接进同一条任务队列 | 不替换上面的编排 |
 
 参考实现是 **FiveAges W2 + Wuji Hand2**：`examples/IsaacSim/robots/FiveAges_W2/`。换机器人时复制 `grasp_generation.yaml` / `robot.yaml`，改相机、坐标系和 `hand_profile`。没有这份抓取配置的机器人，仍然可以只用任务编排。
@@ -24,11 +24,12 @@ source .venv/bin/activate         # backend=conda 时改为 conda activate
 `all-motion` 只检出 `ros2_robot_interface` 和 `robot_action_composer`，并装进父仓环境。不会下载 HUG，也不会装 `wuji-sdk`。
 
 ```bash
+# Isaac 内置运控已启动的情况：
 cd examples/IsaacSim
-ros2-stack launch --robot <robot_key>
-# 另一个已激活同一环境的终端：
-motion-generation --robot <robot_key>
+motion-generation --robot <robot_key> --no-reset --no-ensure-ros2-stack
 ```
+
+外部 topic-based 控制路径才另行用 `ros2-stack launch`。两条路径的配置与验收见 [SDG 接入](SDG_INTEGRATION.md)。
 
 检查缺什么（只打印，不安装）：
 
