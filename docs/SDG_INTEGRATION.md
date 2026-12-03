@@ -64,3 +64,11 @@ SDG 的 task key 与编排 task key 是两套定义，在 SDG 任务 YAML 的 `m
 验收要求：物体实时查询与 TF 正常、技能执行完成、物体确实放到目标位置、机器人完成收尾；进程退出 0 只能说明流程结束。排查顺序是 Isaac 扩展与资产 → SDG socket/启动参数 → 编排日志与 ROS 接口。
 
 通过后再由 SDG 验证随机化、采集、打包、质检和回放。`record_datasets.py` 的话题录制是另一条采集路径，不要把它当成当前 SDG 的后端。
+
+## SDG 交互批次交接
+
+FaSim 的正式 `sdg.sh` 菜单按机器人、任务、批次进入操作；任务 YAML 的 `motion.workspace / robot / task` 仍绑定项目工作区，不随采集批次改变。Sinopec G1/G1D 继续使用项目内 `motion/G1`、`motion/G1D` 的任务配置。
+
+新数据布局为 `fasim_data/<robot>/<task>/<batch>/{raw,npz,lerobot}`。原始会话在 raw/run_NNN，处理结果在 npz/run_NNN；原会话目录保留相对链接供现有处理工具使用。训练和推理显式传入该批次下导出的 LeRobot 数据集，不再假设所有新数据都位于独立的 `~/lerobot_datasets`。已有 v2 数据集和 80k checkpoint 的路径不变，不迁移历史数据。
+
+交互批次不会修改机器人接口或项目编排；同一任务改变采集参数时建议新建批次。详细纯菜单验收步骤见 FaSim 仓库 `docs/SDG_INTERACTIVE_BATCHES.md`。
