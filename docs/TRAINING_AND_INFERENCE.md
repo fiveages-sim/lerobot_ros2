@@ -130,6 +130,7 @@ PY
 cd ~/lerobot_ros2/examples/IsaacSim
 set -o pipefail
 PYTHONUNBUFFERED=1 python inference.py \
+  --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task pick_tube_full \
   --dataset "$HOME/lerobot_datasets/g1d_tube_v2" \
   --train-config "$HOME/act_runs/g1d_tube_v2_80k/checkpoints/last/pretrained_model" \

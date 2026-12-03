@@ -21,13 +21,15 @@
 
 ## 3. 新机器人需要哪些配置
 
+Sinopec 已迁移到 `FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1{D}`。各工作区的 robot.yaml extends 本仓共享 profile，task_configs 和 .meta 随项目维护，env 相对链接到原场景。新项目采用相同分层，不复制两份任务。
+
 在 `examples/IsaacSim/robots/` 下按现有目录层次添加机器人。可以参考 Unitree/G1D 或 G1，但不要照搬机器人不支持的模式命令。
 
 | 位置 | 内容 |
 |---|---|
 | `robot.yaml` | `key`、基座刚体 prim、ROS 接口、目标/指令 TCP frame、外部栈启动开关 |
-| `task_configs/**/<task>.yaml` | task key、场景预设、runtime_defaults、task_queue 和收尾 |
-| 任务目录的 `.meta/objects/*.yaml` | 动态物体 prim 与局部 grasp frame |
+| 项目 `motion/G1{D}/task_configs/<task>.yaml` | task key、场景预设、runtime_defaults、task_queue 和收尾 |
+| 项目任务目录的 `.meta/objects/*.yaml` | 动态物体 prim 与局部 grasp frame |
 | `.meta/ros2_stack.yaml` | 任务级外部栈设置；内置路径不能被这里重新打开 |
 
 内置运控路径的 `ros2_stack.motion.required` 设为 false。执行时使用 `--no-reset --no-ensure-ros2-stack`，防止重置已经随机化的场景或启动第二套运控。
@@ -44,7 +46,7 @@
 cd /path/to/lerobot_ros2
 source .venv/bin/activate
 check-isaac-pose /World/room/scene/test_tube
-motion-generation --workspace "$PWD/examples/IsaacSim" \
+motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
   --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack
 ```
@@ -57,7 +59,7 @@ export LEROBOT_ROS2_DIR=/path/to/lerobot_ros2
 ./scripts/sdg.sh motion --robot unitree_g1d --task sinopec_test_tube --scene default
 ```
 
-SDG 的 task key 与编排 task key 是两套定义，映射在 FaSim 的 `motion_launch.py`。新增不一致的 key 时需补映射；`--check` 只检查启动前提，不验证 ROS 通信或任务执行成功。
+SDG 的 task key 与编排 task key 是两套定义，在 SDG 任务 YAML 的 `motion` 段声明 workspace/robot/task；`--check` 只检查启动前提，不验证 ROS 通信或任务执行成功。
 
 验收要求：物体实时查询与 TF 正常、技能执行完成、物体确实放到目标位置、机器人完成收尾；进程退出 0 只能说明流程结束。排查顺序是 Isaac 扩展与资产 → SDG socket/启动参数 → 编排日志与 ROS 接口。
 
