@@ -72,3 +72,11 @@ FaSim 的正式 `sdg.sh` 菜单按机器人、任务、批次进入操作；任�
 新数据布局为 `fasim_data/<robot>/<task>/<batch>/{raw,npz,lerobot}`。原始会话在 raw/run_NNN，处理结果在 npz/run_NNN；原会话目录保留相对链接供现有处理工具使用。训练和推理显式传入该批次下导出的 LeRobot 数据集，不再假设所有新数据都位于独立的 `~/lerobot_datasets`。已有 v2 数据集和 80k checkpoint 的路径不变，不迁移历史数据。
 
 交互批次不会修改机器人接口或项目编排；同一任务改变采集参数时建议新建批次。详细纯菜单验收步骤见 FaSim 仓库 `docs/SDG_INTERACTIVE_BATCHES.md`。
+
+## 新项目配置与当前失败语义
+
+新场景的接入入口在 FaSim 的 `.cursor/skills/fasim-sdg-onboarding/SKILL.md`，详细配置步骤位于其 `references/new-project.md`。从只读问诊开始，任务包位于 project 内；复用本仓共享 profile 与 composer 已注册技能，不依赖历史聊天。配置接入不自动授权修改公共库。
+
+项目 overlay 与叶子 `.meta/ros2_stack.yaml` 必须一致；Isaac 内部运控已开启时不再起外部 controller manager。新机核对 profile 中继承的手型和本机路径，不能复制旧机器绝对路径。
+
+composer 任务异常现在向调用方传播；SDG 将保存完成与任务判定分开统计。自动采集将每轮输出保存在 raw/run_NNN/motion.log。G1 的 SDG 任务设置 failure_recovery=stop，失败后保存并停止批次，不自动 HOME；未配置的任务保持 home 行为。插入反馈是 opt-in，字段见 composer 的 docs/SKILLS_REFERENCE.md；G1D 原任务不启用该模式。
