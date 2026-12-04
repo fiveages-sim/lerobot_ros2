@@ -79,4 +79,6 @@ FaSim 的正式 `sdg.sh` 菜单按机器人、任务、批次进入操作；任�
 
 项目 overlay 与叶子 `.meta/ros2_stack.yaml` 必须一致；Isaac 内部运控已开启时不再起外部 controller manager。新机核对 profile 中继承的手型和本机路径，不能复制旧机器绝对路径。
 
-composer 任务异常现在向调用方传播；SDG 将保存完成与任务判定分开统计。自动采集将每轮输出保存在 raw/run_NNN/motion.log。G1 的 SDG 任务设置 failure_recovery=stop，失败后保存并停止批次，不自动 HOME；未配置的任务保持 home 行为。插入反馈是 opt-in，字段见 composer 的 docs/SKILLS_REFERENCE.md；G1D 原任务不启用该模式。
+composer 任务异常现在向调用方传播；SDG 将保存完成与任务判定分开统计。自动采集将每轮输出保存在 raw/run_NNN/motion.log。SDG 不再根据任务成败改变动作或停止批次，旧 failure_recovery 配置不再生效。HOME 由编排文件执行；自动采集在完整编排结束后检查最后连续帧，默认执行指定轮数，用户中断才停止（基础设施错误可显式选 --stop-on-error）。G1 和 G1D 试管编排均设置 feedback_failure: continue_nominal，反馈纠偏失败后继续计划下探、松爪、回撤及后续 HOME；同一参数同时覆盖分段反馈与旧版对齐。站立策略独立持续运行。分段插入反馈是 opt-in，字段见 composer 的 docs/SKILLS_REFERENCE.md；G1D 原任务不启用分段反馈。
+
+2026-12-04：FaSim 的辅助回放改为按 robot/task 的 replay 配置选择控制器、关节范围、连续 Pose 话题和 frame，EE 仍使用关节指令 FK。G1 EE/joint 已由用户验收；回放开始将物体恢复到录制首帧是预期行为。G1 正式采集改为头部 1280×720、双腕 640×480，使用新批次；同一批次每次 3 轮，轮间保持站立策略，三轮结束后由用户重启仿真继续。性能修复暂缓。具体菜单及验收记录以 FaSim 的 docs/SDG_HANDBOOK.md、docs/SDG_REPLAY.md 为准，本仓不复制其操作主线。
