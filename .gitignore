@@ -23,6 +23,7 @@ build/
 /ros2_robot_interface/ros2_robot_interface.egg-info/
 
 .motion_last.json
+.sim_last.json
 .grasp_last.json
 .ros2_stack_last.json
 

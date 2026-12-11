@@ -64,7 +64,7 @@ print_usage() {
   echo "  uv-mirror          配置 uv 使用清华 PyPI 镜像（backend=uv 时生效）"
   echo "  ros2-workspace     写入 .fa-env.toml；按 backend 写 activate 挂钩；--all 则 conda+uv 都写"
   echo "  fasim-isaac        配置 .fa-env.toml [fasim].isaac_root 并写入 activate 导出 FASIM_ISAAC_ROOT"
-  echo "  shell-alias        向 ~/.bashrc（如存在 ~/.zshrc 也写入）安装 fa-lerobot 一键激活函数"
+  echo "  shell-alias        向 ~/.bashrc（如存在 ~/.zshrc 也写入）安装 fasim-activate 一键激活函数"
   echo "  conda-runtime      写入 conda 运行时库挂钩（LD_LIBRARY_PATH/LD_PRELOAD）"
   echo
   echo "配置见 .fa-env.toml；个人覆盖: .fa-env.local.toml；临时: LR_ENV_BACKEND=uv"
@@ -1045,7 +1045,7 @@ configure_shell_alias() {
   done
 
   lr_env_install_shell_alias "$explicit_rc"
-  echo ">>> 完成。请在当前终端执行 'source ~/.bashrc'（或新开终端），之后在任意路径运行 'fa-lerobot' 即可激活环境。"
+  echo ">>> 完成。请在当前终端执行 'source ~/.bashrc'（或新开终端），之后在任意路径运行 'fasim-activate' 即可激活环境。"
 }
 
 configure_nju_pypi_mirror() {
@@ -1293,10 +1293,10 @@ doctor_modules() {
     _doc_miss "FaSim-Isaac 路径未配置 → ./init.sh fasim-isaac"
   fi
 
-  if grep -qF "# >>> lerobot_ros2 fa-lerobot >>>" "${HOME}/.bashrc" 2>/dev/null; then
-    _doc_ok "全局激活命令 fa-lerobot（~/.bashrc）"
+  if grep -qF "# >>> lerobot_ros2 fasim-activate >>>" "${HOME}/.bashrc" 2>/dev/null; then
+    _doc_ok "全局激活命令 fasim-activate（~/.bashrc）"
   else
-    _doc_miss "全局激活命令 fa-lerobot → ./init.sh shell-alias"
+    _doc_miss "全局激活命令 fasim-activate → ./init.sh shell-alias"
   fi
 
   echo
@@ -1392,7 +1392,7 @@ build_main_menu() {
   fi
   menu_add "ros2-workspace" "配置 ROS2 工作空间"
   menu_add "fasim-isaac" "配置默认 FaSim-Isaac 路径"
-  menu_add "shell-alias" "安装全局激活命令 fa-lerobot（写入 ~/.bashrc）"
+  menu_add "shell-alias" "安装全局激活命令 fasim-activate（写入 ~/.bashrc）"
   menu_add "set-backend" "切换 backend (conda/uv)"
   if [[ "$LR_ENV_BACKEND" == "conda" ]]; then
     menu_add "conda-runtime" "配置 conda 运行时库"

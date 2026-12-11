@@ -470,6 +470,56 @@ fi
 EOF
 }
 
+# Shared snippet: hide fasim-activate while the env is active (avoids re-triggering
+# or polluting fasim-<Tab> completion inside venv) and restore it on deactivate.
+lr_env_hide_fasim_activate_snippet() {
+  local mode="${1:-save_only}"
+  cat <<'EOF'
+# Hide fasim-activate while virtual env is active; restore on deactivate
+if [[ -n "${ZSH_VERSION:-}" ]]; then
+    if typeset -f fasim-activate >/dev/null 2>&1; then
+        _LR_SAVED_FASIM_ACTIVATE="$(functions fasim-activate)"
+        unset -f fasim-activate 2>/dev/null || true
+    fi
+elif [[ -n "${BASH_VERSION:-}" ]]; then
+    if declare -F fasim-activate >/dev/null 2>&1; then
+        _LR_SAVED_FASIM_ACTIVATE="$(declare -f fasim-activate)"
+        unset -f fasim-activate 2>/dev/null || true
+    fi
+fi
+EOF
+  if [[ "$mode" == "wrap_deactivate" ]]; then
+    cat <<'EOF'
+if [[ -n "${_LR_SAVED_FASIM_ACTIVATE:-}" ]]; then
+    if [[ -n "${ZSH_VERSION:-}" ]]; then
+        if typeset -f deactivate >/dev/null 2>&1 && ! typeset -f _lr_orig_deactivate >/dev/null 2>&1; then
+            eval "_lr_orig_deactivate () {${functions[deactivate]}}"
+        fi
+    elif [[ -n "${BASH_VERSION:-}" ]]; then
+        if declare -F deactivate >/dev/null 2>&1 && ! declare -F _lr_orig_deactivate >/dev/null 2>&1; then
+            eval "$(declare -f deactivate | sed '1s/^deactivate/_lr_orig_deactivate/')"
+        fi
+    fi
+    if [[ -n "${ZSH_VERSION:-}" ]] && typeset -f _lr_orig_deactivate >/dev/null 2>&1 \
+        || [[ -n "${BASH_VERSION:-}" ]] && declare -F _lr_orig_deactivate >/dev/null 2>&1; then
+        deactivate() {
+            local _lr_nondestructive=0
+            [[ "${1-}" == "nondestructive" ]] && _lr_nondestructive=1
+            _lr_orig_deactivate "$@"
+            if [[ "$_lr_nondestructive" -eq 0 ]]; then
+                if [[ -n "${_LR_SAVED_FASIM_ACTIVATE:-}" ]]; then
+                    eval "$_LR_SAVED_FASIM_ACTIVATE"
+                    unset _LR_SAVED_FASIM_ACTIVATE
+                fi
+                unset -f _lr_orig_deactivate 2>/dev/null || true
+            fi
+        }
+    fi
+fi
+EOF
+  fi
+}
+
 lr_env_write_conda_ros2_hook() {
   local env_prefix="$1"
   local ws_path="${2:-}"
@@ -478,7 +528,6 @@ lr_env_write_conda_ros2_hook() {
   local isaac_expanded=""
 
   [[ -n "$env_prefix" && -d "$env_prefix" ]] || return 0
-  [[ -n "$ws_path" || -n "$fasim_root" ]] || return 0
 
   activate_dir="${env_prefix}/etc/conda/activate.d"
   deactivate_dir="${env_prefix}/etc/conda/deactivate.d"
@@ -510,6 +559,7 @@ echo "[conda activate] FASIM_ISAAC_ROOT=${isaac_expanded}"
 EOF
   fi
   lr_env_ros2_stack_completion_snippet "[conda activate]" >>"$activate_script"
+  lr_env_hide_fasim_activate_snippet "save_only" >>"$activate_script"
   chmod +x "$activate_script"
 
   cat >"$deactivate_script" <<'EOF'
@@ -517,6 +567,11 @@ EOF
 # Drop ros2-stack completion registered on activate (harmless if absent)
 if [[ -n "${BASH_VERSION:-}" ]] && complete -p ros2-stack >/dev/null 2>&1; then
     complete -r ros2-stack 2>/dev/null || true
+fi
+# Restore fasim-activate when leaving conda env
+if [[ -n "${_LR_SAVED_FASIM_ACTIVATE:-}" ]]; then
+    eval "$_LR_SAVED_FASIM_ACTIVATE"
+    unset _LR_SAVED_FASIM_ACTIVATE
 fi
 EOF
   chmod +x "$deactivate_script"
@@ -534,7 +589,6 @@ lr_env_write_uv_ros2_hook() {
   local marker_end="# <<< lerobot_ros2 ros2 <<<"
 
   [[ -f "${venv_path}/bin/activate" ]] || return 0
-  [[ -n "$ws_path" || -n "$fasim_root" ]] || return 0
 
   hook_script="${venv_path}/bin/lr_ros2_workspace.sh"
   activate_file="${venv_path}/bin/activate"
@@ -574,6 +628,7 @@ EOF
   fi
 
   lr_env_ros2_stack_completion_snippet "[venv activate]" >>"$hook_script"
+  lr_env_hide_fasim_activate_snippet "wrap_deactivate" >>"$hook_script"
   chmod +x "$hook_script"
 
   if grep -qF "$marker_begin" "$activate_file" 2>/dev/null; then
@@ -650,8 +705,10 @@ lr_env_apply_ros2_hooks() {
 lr_env_install_shell_alias() {
   local explicit_rc="${1:-}"
   local root venv_path conda_name backend
-  local marker_begin="# >>> lerobot_ros2 fa-lerobot >>>"
-  local marker_end="# <<< lerobot_ros2 fa-lerobot <<<"
+  local marker_begin="# >>> lerobot_ros2 fasim-activate >>>"
+  local marker_end="# <<< lerobot_ros2 fasim-activate <<<"
+  local legacy_begin="# >>> lerobot_ros2 fa-lerobot >>>"
+  local legacy_end="# <<< lerobot_ros2 fa-lerobot <<<"
   local -a targets=()
   local rc_file tmp
 
@@ -674,11 +731,12 @@ lr_env_install_shell_alias() {
     mkdir -p "$(dirname "$rc_file")"
     [[ -f "$rc_file" ]] || : >"$rc_file"
 
-    if grep -qF "$marker_begin" "$rc_file" 2>/dev/null; then
+    if grep -qF "$marker_begin" "$rc_file" 2>/dev/null || grep -qF "$legacy_begin" "$rc_file" 2>/dev/null; then
       tmp="$(mktemp)"
-      awk -v begin="$marker_begin" -v end="$marker_end" '
-        $0 == begin { skip=1; next }
-        $0 == end { skip=0; next }
+      awk -v begin="$marker_begin" -v end="$marker_end" \
+          -v lbegin="$legacy_begin" -v lend="$legacy_end" '
+        $0 == begin || $0 == lbegin { skip=1; next }
+        $0 == end || $0 == lend { skip=0; next }
         !skip { print }
       ' "$rc_file" >"$tmp"
       mv "$tmp" "$rc_file"
@@ -688,34 +746,47 @@ lr_env_install_shell_alias() {
       cat >>"$rc_file" <<EOF
 
 $marker_begin
-fa-lerobot() {
-    if ! command -v conda >/dev/null 2>&1; then
-        echo "[fa-lerobot] 未检测到 conda" >&2
-        return 1
-    fi
-    conda activate "${conda_name}"
-}
+if [[ "\${CONDA_DEFAULT_ENV:-}" != "${conda_name}" ]]; then
+    fasim-activate() {
+        if ! command -v conda >/dev/null 2>&1; then
+            echo "[fasim-activate] 未检测到 conda" >&2
+            return 1
+        fi
+        conda activate "${conda_name}"
+    }
+fi
 $marker_end
 EOF
     else
       cat >>"$rc_file" <<EOF
 
 $marker_begin
-fa-lerobot() {
-    local _lr_activate="${venv_path}/bin/activate"
-    if [[ ! -f "\$_lr_activate" ]]; then
-        echo "[fa-lerobot] 未找到虚拟环境: \$_lr_activate（请先运行 ${root}/init.sh env）" >&2
-        return 1
-    fi
-    # shellcheck disable=SC1090
-    source "\$_lr_activate"
-}
+if [[ "\${VIRTUAL_ENV:-}" != "${venv_path}" ]]; then
+    fasim-activate() {
+        local _lr_activate="${venv_path}/bin/activate"
+        if [[ ! -f "\$_lr_activate" ]]; then
+            echo "[fasim-activate] 未找到虚拟环境: \$_lr_activate（请先运行 ${root}/init.sh env）" >&2
+            return 1
+        fi
+        # shellcheck disable=SC1090
+        source "\$_lr_activate"
+    }
+fi
 $marker_end
 EOF
     fi
 
-    echo ">>> 已写入 fa-lerobot 激活函数: $rc_file (backend=$backend)"
+    echo ">>> 已写入 fasim-activate 激活函数: $rc_file (backend=$backend)"
   done
+
+  if [[ "$backend" == "conda" ]]; then
+    local env_prefix=""
+    if env_prefix="$(lr_env_conda_env_prefix "$conda_name")"; then
+      lr_env_write_conda_ros2_hook "$env_prefix" "$LR_ENV_ROS2_WORKSPACE" "$LR_ENV_FASIM_ISAAC_ROOT"
+    fi
+  elif [[ -f "${venv_path}/bin/activate" ]]; then
+    lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE" "$LR_ENV_FASIM_ISAAC_ROOT"
+  fi
 }
 
 lr_env_activate_conda() {
