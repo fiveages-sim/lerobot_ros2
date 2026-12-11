@@ -16,3 +16,6 @@ version = "0.5.1"
 
 [ros2]
 # workspace = "~/ros2_ws"
+
+[fasim]
+# isaac_root = "~/libraries/FaSim-Isaac"

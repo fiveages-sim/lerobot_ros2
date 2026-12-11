@@ -11,6 +11,7 @@ LR_ENV_BACKEND=""
 LR_ENV_CONDA_NAME=""
 LR_ENV_UV_VENV=""
 LR_ENV_ROS2_WORKSPACE=""
+LR_ENV_FASIM_ISAAC_ROOT=""
 LR_ENV_LEROBOT_VERSION=""
 
 lr_env_root_dir() {
@@ -67,6 +68,9 @@ version = "0.5.1"
 
 [ros2]
 # workspace = "~/ros2_ws"
+
+[fasim]
+# isaac_root = "~/libraries/FaSim-Isaac"
 EOF
 }
 
@@ -195,6 +199,7 @@ lr_env_load_config() {
   LR_ENV_CONDA_NAME="$LR_ENV_DEFAULT_CONDA_NAME"
   LR_ENV_UV_VENV="$LR_ENV_DEFAULT_UV_VENV"
   LR_ENV_ROS2_WORKSPACE=""
+  LR_ENV_FASIM_ISAAC_ROOT=""
   LR_ENV_LEROBOT_VERSION="$LR_ENV_DEFAULT_LEROBOT_VERSION"
 
   lr_env_ensure_config_file
@@ -212,6 +217,9 @@ lr_env_load_config() {
 
     file_val="$(lr_env_toml_get "$cfg" "ros2" "workspace" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_ROS2_WORKSPACE="$file_val"
+
+    file_val="$(lr_env_toml_get "$cfg" "fasim" "isaac_root" 2>/dev/null || true)"
+    [[ -n "$file_val" ]] && LR_ENV_FASIM_ISAAC_ROOT="$file_val"
 
     file_val="$(lr_env_toml_get "$cfg" "lerobot" "version" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_LEROBOT_VERSION="$file_val"
@@ -246,6 +254,10 @@ lr_env_set_toml_value() {
   tmp="$(mktemp)"
   while IFS= read -r line || [[ -n "$line" ]]; do
     if [[ "$line" =~ ^\[([^]]+)\]$ ]]; then
+      if [[ "$in_target" -eq 1 && "$replaced" -eq 0 ]]; then
+        printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+        replaced=1
+      fi
       current_section="${BASH_REMATCH[1]}"
       if [[ -z "$section" ]]; then
         in_target=0
@@ -267,12 +279,15 @@ lr_env_set_toml_value() {
 
   if [[ "$replaced" -eq 0 ]]; then
     if [[ -n "$section" ]]; then
-      if ! grep -q "^\[${section}\]" "$file"; then
-        printf '\n[%s]\n' "$section" >>"$tmp"
+      if [[ "$in_target" -eq 1 ]]; then
+        printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+      else
+        printf '\n[%s]\n%s = "%s"\n' "$section" "$key" "$value" >>"$tmp"
       fi
-      printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
     else
+      rm -f "$tmp"
       sed -i "1i${key} = \"${value}\"" "$file" 2>/dev/null || {
+        tmp="$(mktemp)"
         printf '%s = "%s"\n' "$key" "$value" | cat - "$file" >"$tmp"
         mv "$tmp" "$file"
         return 0
@@ -312,6 +327,15 @@ lr_env_set_ros2_workspace() {
   cfg="$(lr_env_root_dir)/.fa-env.toml"
   lr_env_set_toml_value "$cfg" "ros2" "workspace" "$ws_path"
   LR_ENV_ROS2_WORKSPACE="$ws_path"
+}
+
+lr_env_set_fasim_isaac_root() {
+  local isaac_path="$1"
+  local cfg
+  lr_env_ensure_config_file
+  cfg="$(lr_env_root_dir)/.fa-env.toml"
+  lr_env_set_toml_value "$cfg" "fasim" "isaac_root" "$isaac_path"
+  LR_ENV_FASIM_ISAAC_ROOT="$isaac_path"
 }
 
 lr_env_is_ros_system_package() {
@@ -448,30 +472,44 @@ EOF
 
 lr_env_write_conda_ros2_hook() {
   local env_prefix="$1"
-  local ws_path="$2"
+  local ws_path="${2:-}"
+  local fasim_root="${3:-${LR_ENV_FASIM_ISAAC_ROOT:-}}"
   local activate_dir deactivate_dir activate_script deactivate_script
+  local isaac_expanded=""
 
   [[ -n "$env_prefix" && -d "$env_prefix" ]] || return 0
+  [[ -n "$ws_path" || -n "$fasim_root" ]] || return 0
 
-  ws_path="$(lr_env_expand_path "$ws_path")"
   activate_dir="${env_prefix}/etc/conda/activate.d"
   deactivate_dir="${env_prefix}/etc/conda/deactivate.d"
   activate_script="${activate_dir}/lr_ros2_workspace.sh"
   deactivate_script="${deactivate_dir}/lr_ros2_stack_completion.sh"
   mkdir -p "$activate_dir" "$deactivate_dir"
 
-  cat >"$activate_script" <<EOF
-#!/usr/bin/env bash
+  : >"$activate_script"
+  printf '#!/usr/bin/env bash\n' >>"$activate_script"
+  if [[ -n "$ws_path" ]]; then
+    ws_path="$(lr_env_expand_path "$ws_path")"
+    cat >>"$activate_script" <<EOF
 if [ -f "${ws_path}/install/setup.bash" ]; then
     set +u
     # shellcheck disable=SC1091
     source "${ws_path}/install/setup.bash"
+    export MOTRIX_ROS2_SETUP="${ws_path}/install/setup.bash"
     echo "[conda activate] Sourced ROS2 workspace: ${ws_path}/install/setup.bash"
 else
     echo "[conda activate] WARN: ROS2 setup.bash not found at ${ws_path}/install/setup.bash"
 fi
-$(lr_env_ros2_stack_completion_snippet "[conda activate]")
 EOF
+  fi
+  if [[ -n "$fasim_root" ]]; then
+    isaac_expanded="$(lr_env_expand_path "$fasim_root")"
+    cat >>"$activate_script" <<EOF
+export FASIM_ISAAC_ROOT="${isaac_expanded}"
+echo "[conda activate] FASIM_ISAAC_ROOT=${isaac_expanded}"
+EOF
+  fi
+  lr_env_ros2_stack_completion_snippet "[conda activate]" >>"$activate_script"
   chmod +x "$activate_script"
 
   cat >"$deactivate_script" <<'EOF'
@@ -489,25 +527,32 @@ EOF
 
 lr_env_write_uv_ros2_hook() {
   local venv_path="$1"
-  local ws_path="$2"
-  local hook_script activate_file
+  local ws_path="${2:-}"
+  local fasim_root="${3:-${LR_ENV_FASIM_ISAAC_ROOT:-}}"
+  local hook_script activate_file isaac_expanded=""
   local marker_begin="# >>> lerobot_ros2 ros2 >>>"
   local marker_end="# <<< lerobot_ros2 ros2 <<<"
 
   [[ -f "${venv_path}/bin/activate" ]] || return 0
+  [[ -n "$ws_path" || -n "$fasim_root" ]] || return 0
 
-  ws_path="$(lr_env_expand_path "$ws_path")"
   hook_script="${venv_path}/bin/lr_ros2_workspace.sh"
   activate_file="${venv_path}/bin/activate"
 
-  cat >"$hook_script" <<EOF
+  cat >"$hook_script" <<'EOF'
 #!/usr/bin/env bash
-# 由 ./init.sh ros2-workspace 生成，source .venv/bin/activate 时自动执行
+# 由 ./init.sh ros2-workspace / fasim-isaac 生成，source .venv/bin/activate 时自动执行
+EOF
+
+  if [[ -n "$ws_path" ]]; then
+    ws_path="$(lr_env_expand_path "$ws_path")"
+    cat >>"$hook_script" <<EOF
 _LR_ROS2_WS="${ws_path}"
 if [[ -f "\${_LR_ROS2_WS}/install/setup.bash" ]]; then
     set +u
     # shellcheck disable=SC1091
     source "\${_LR_ROS2_WS}/install/setup.bash"
+    export MOTRIX_ROS2_SETUP="\${_LR_ROS2_WS}/install/setup.bash"
     echo "[venv activate] Sourced ROS2 workspace: \${_LR_ROS2_WS}/install/setup.bash"
 elif [[ -f "/opt/ros/\${ROS_DISTRO:-jazzy}/setup.bash" ]]; then
     set +u
@@ -517,8 +562,18 @@ elif [[ -f "/opt/ros/\${ROS_DISTRO:-jazzy}/setup.bash" ]]; then
 else
     echo "[venv activate] WARN: 未找到 ROS2 setup.bash（工作空间或 /opt/ros）"
 fi
-$(lr_env_ros2_stack_completion_snippet "[venv activate]")
 EOF
+  fi
+
+  if [[ -n "$fasim_root" ]]; then
+    isaac_expanded="$(lr_env_expand_path "$fasim_root")"
+    cat >>"$hook_script" <<EOF
+export FASIM_ISAAC_ROOT="${isaac_expanded}"
+echo "[venv activate] FASIM_ISAAC_ROOT=${isaac_expanded}"
+EOF
+  fi
+
+  lr_env_ros2_stack_completion_snippet "[venv activate]" >>"$hook_script"
   chmod +x "$hook_script"
 
   if grep -qF "$marker_begin" "$activate_file" 2>/dev/null; then
@@ -541,7 +596,7 @@ $marker_end
 EOF
 
   echo ">>> venv activate 挂钩: $activate_file"
-  echo ">>> ROS2 钩子脚本: $hook_script"
+  echo ">>> ROS2/FaSim 钩子脚本: $hook_script"
 }
 
 lr_env_conda_env_prefix() {
@@ -555,12 +610,14 @@ lr_env_conda_env_prefix() {
 lr_env_apply_ros2_hooks() {
   local ws_path="${1:-}"
   local apply_all="${2:-0}"
+  local fasim_root="${3:-}"
   local venv_path env_prefix
   local do_uv=0 do_conda=0
 
   lr_env_load_config "$(lr_env_root_dir)"
   [[ -n "$ws_path" ]] || ws_path="$LR_ENV_ROS2_WORKSPACE"
-  [[ -n "$ws_path" ]] || return 0
+  [[ -n "$fasim_root" ]] || fasim_root="$LR_ENV_FASIM_ISAAC_ROOT"
+  [[ -n "$ws_path" || -n "$fasim_root" ]] || return 0
 
   if [[ "$apply_all" == "1" ]]; then
     do_uv=1
@@ -575,7 +632,7 @@ lr_env_apply_ros2_hooks() {
   if [[ "$do_uv" -eq 1 ]]; then
     venv_path="$(lr_env_uv_venv_path)"
     if [[ -f "${venv_path}/bin/activate" ]]; then
-      lr_env_write_uv_ros2_hook "$venv_path" "$ws_path"
+      lr_env_write_uv_ros2_hook "$venv_path" "$ws_path" "$fasim_root"
     else
       echo ">>> WARN: 未找到 $venv_path，跳过 uv 挂钩（请先 ./init.sh env）"
     fi
@@ -583,11 +640,82 @@ lr_env_apply_ros2_hooks() {
 
   if [[ "$do_conda" -eq 1 ]]; then
     if env_prefix="$(lr_env_conda_env_prefix "$LR_ENV_CONDA_NAME")"; then
-      lr_env_write_conda_ros2_hook "$env_prefix" "$ws_path"
+      lr_env_write_conda_ros2_hook "$env_prefix" "$ws_path" "$fasim_root"
     else
       echo ">>> WARN: conda 环境 '$LR_ENV_CONDA_NAME' 不存在，跳过 conda 挂钩（请先 ./init.sh env）"
     fi
   fi
+}
+
+lr_env_install_shell_alias() {
+  local explicit_rc="${1:-}"
+  local root venv_path conda_name backend
+  local marker_begin="# >>> lerobot_ros2 fa-lerobot >>>"
+  local marker_end="# <<< lerobot_ros2 fa-lerobot <<<"
+  local -a targets=()
+  local rc_file tmp
+
+  root="$(lr_env_root_dir)"
+  lr_env_load_config "$root"
+  backend="$LR_ENV_BACKEND"
+  venv_path="$(lr_env_uv_venv_path)"
+  conda_name="$LR_ENV_CONDA_NAME"
+
+  if [[ -n "$explicit_rc" ]]; then
+    targets=("$(lr_env_expand_path "$explicit_rc")")
+  else
+    targets=("${HOME}/.bashrc")
+    if [[ -f "${HOME}/.zshrc" ]]; then
+      targets+=("${HOME}/.zshrc")
+    fi
+  fi
+
+  for rc_file in "${targets[@]}"; do
+    mkdir -p "$(dirname "$rc_file")"
+    [[ -f "$rc_file" ]] || : >"$rc_file"
+
+    if grep -qF "$marker_begin" "$rc_file" 2>/dev/null; then
+      tmp="$(mktemp)"
+      awk -v begin="$marker_begin" -v end="$marker_end" '
+        $0 == begin { skip=1; next }
+        $0 == end { skip=0; next }
+        !skip { print }
+      ' "$rc_file" >"$tmp"
+      mv "$tmp" "$rc_file"
+    fi
+
+    if [[ "$backend" == "conda" ]]; then
+      cat >>"$rc_file" <<EOF
+
+$marker_begin
+fa-lerobot() {
+    if ! command -v conda >/dev/null 2>&1; then
+        echo "[fa-lerobot] 未检测到 conda" >&2
+        return 1
+    fi
+    conda activate "${conda_name}"
+}
+$marker_end
+EOF
+    else
+      cat >>"$rc_file" <<EOF
+
+$marker_begin
+fa-lerobot() {
+    local _lr_activate="${venv_path}/bin/activate"
+    if [[ ! -f "\$_lr_activate" ]]; then
+        echo "[fa-lerobot] 未找到虚拟环境: \$_lr_activate（请先运行 ${root}/init.sh env）" >&2
+        return 1
+    fi
+    # shellcheck disable=SC1090
+    source "\$_lr_activate"
+}
+$marker_end
+EOF
+    fi
+
+    echo ">>> 已写入 fa-lerobot 激活函数: $rc_file (backend=$backend)"
+  done
 }
 
 lr_env_activate_conda() {
@@ -653,6 +781,11 @@ lr_env_activate() {
       fi
       ;;
   esac
+
+  if [[ -n "${LR_ENV_FASIM_ISAAC_ROOT:-}" && -z "${FASIM_ISAAC_ROOT:-}" ]]; then
+    export FASIM_ISAAC_ROOT
+    FASIM_ISAAC_ROOT="$(lr_env_expand_path "$LR_ENV_FASIM_ISAAC_ROOT")"
+  fi
 
   echo ">>> 已激活环境 (backend=$LR_ENV_BACKEND)"
   return 0

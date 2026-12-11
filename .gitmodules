@@ -22,3 +22,7 @@
 [submodule "submodules/roboapi-fasim"]
 	path = submodules/roboapi-fasim
 	url = git@github.com:fiveages-sim/roboapi-fasim.git
+[submodule "submodules/fasim-motrix"]
+	path = submodules/fasim-motrix
+	url = git@github.com:fiveages-sim/FaSim-Motrix.git
+	branch = fix/aidal-ros2

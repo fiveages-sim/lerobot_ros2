@@ -12,6 +12,7 @@ LeRobot 与 ROS 2 的集成仓库。可以用 ROS 2 话题连接机器人，做�
 |------|------|
 | `submodules/ros2_robot_interface` | ROS 2 机器人接口。关节、末端、导航目标都从这里进出 |
 | `submodules/robot_action_composer` | 任务编排。提供 `ros2-stack`、`motion-generation`，以及可选的 `grasp-generation` |
+| `submodules/roboapi-fasim` | 可选。FaSim / Isaac 上的 RoboAPI 臂、夹爪、腕部相机驱动（支持 left/right 与话题探测） |
 | `lerobot_robot_ros2` | LeRobot 的机器人插件，调用上面的接口包 |
 | `lerobot_camera_ros2` | LeRobot 的相机插件 |
 | `submodules/hug` | 可选。由头相机 RGB-D 生成人手姿态。独立 Python 3.10 环境 |

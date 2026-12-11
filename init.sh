@@ -29,10 +29,11 @@ CATALOG_N=0
 
 print_usage() {
   echo "用法: $0 [submodules [--all|路径...]|submodules-core|submodules-dex|update-submodules|"
-  echo "      env [python版本]|install [--conda|--uv]|install-checked|install-grasp|"
+  echo "      env [python版本]|install [--conda|--uv]|install-checked|install-motrix|install-grasp|"
   echo "      install-plugins|install-lerobot|hug-env|doctor|"
   echo "      set-backend conda|uv|install-uv|install-miniconda|"
   echo "      pypi-mirror|uv-mirror|conda-runtime|ros2-workspace [--all]|"
+  echo "      fasim-isaac [--path <目录>] [--all]|shell-alias [--rc <文件>]|"
   echo "      all-motion|all-grasp|all [python版本]]"
   echo
   echo "执行链路（灵巧手可选，不装也能用任务编排）:"
@@ -44,7 +45,8 @@ print_usage() {
   echo "  update-submodules  将已检出的子模块更新到 origin/main（跳过未初始化）"
   echo "  env                按 .fa-env.toml 的 backend 创建环境"
   echo "  install            安装任务编排（interface + composer）。不含 viser / wuji-sdk / HUG"
-  echo "  install-checked    按已检出子模块安装对应依赖（core / roboapi-fasim / dex）"
+  echo "  install-checked    按已检出子模块安装对应依赖（core / roboapi-fasim / fasim-motrix / dex）"
+  echo "  install-motrix     可选：安装 fasim-motrix（editable + ros2 extra，固定 numpy<2）"
   echo "  install-grasp      可选：父仓环境安装 viser + wuji-sdk"
   echo "  install-plugins    安装 PyTorch + PyPI lerobot + 插件包"
   echo "  install-lerobot    同 install-plugins"
@@ -61,6 +63,8 @@ print_usage() {
   echo "  pypi-mirror        配置 pip 使用 NJU PyPI 镜像"
   echo "  uv-mirror          配置 uv 使用清华 PyPI 镜像（backend=uv 时生效）"
   echo "  ros2-workspace     写入 .fa-env.toml；按 backend 写 activate 挂钩；--all 则 conda+uv 都写"
+  echo "  fasim-isaac        配置 .fa-env.toml [fasim].isaac_root 并写入 activate 导出 FASIM_ISAAC_ROOT"
+  echo "  shell-alias        向 ~/.bashrc（如存在 ~/.zshrc 也写入）安装 fa-lerobot 一键激活函数"
   echo "  conda-runtime      写入 conda 运行时库挂钩（LD_LIBRARY_PATH/LD_PRELOAD）"
   echo
   echo "配置见 .fa-env.toml；个人覆盖: .fa-env.local.toml；临时: LR_ENV_BACKEND=uv"
@@ -394,9 +398,24 @@ init_submodules() {
   init_submodules_interactive
 }
 
+submodule_branch_for_path() {
+  local target_path="$1"
+  local key path_val sec_name branch_val=""
+  while read -r key path_val; do
+    if [[ "$path_val" == "$target_path" ]]; then
+      sec_name="${key#submodule.}"
+      sec_name="${sec_name%.path}"
+      branch_val="$(git -C "$ROOT_DIR" config --file .gitmodules --get "submodule.${sec_name}.branch" 2>/dev/null || true)"
+      break
+    fi
+  done < <(git -C "$ROOT_DIR" config --file .gitmodules --get-regexp '^submodule\..*\.path$' 2>/dev/null || true)
+  echo "${branch_val:-main}"
+}
+
 update_submodules_to_main() {
   local submodule_paths=()
   local path_line
+  local branch
   local updated=0
   local skipped=0
 
@@ -409,7 +428,7 @@ update_submodules_to_main() {
     return 0
   fi
 
-  echo ">>> 更新已检出的子模块到最新 main（跳过未初始化）..."
+  echo ">>> 更新已检出的子模块到跟踪分支最新提交（跳过未初始化）..."
   for submodule_path in "${submodule_paths[@]}"; do
     local submodule_dir="$ROOT_DIR/$submodule_path"
 
@@ -419,25 +438,26 @@ update_submodules_to_main() {
       continue
     fi
 
-    echo ">>> 处理子模块: $submodule_path"
+    branch="$(submodule_branch_for_path "$submodule_path")"
+    echo ">>> 处理子模块: $submodule_path (branch=$branch)"
 
-    if ! git -C "$submodule_dir" show-ref --verify --quiet refs/remotes/origin/main; then
-      git -C "$submodule_dir" fetch origin main 2>/dev/null || true
+    if ! git -C "$submodule_dir" show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
+      git -C "$submodule_dir" fetch origin "$branch" 2>/dev/null || true
     fi
 
-    if ! git -C "$submodule_dir" show-ref --verify --quiet refs/remotes/origin/main; then
-      echo "    跳过：未找到 origin/main"
+    if ! git -C "$submodule_dir" show-ref --verify --quiet "refs/remotes/origin/${branch}"; then
+      echo "    跳过：未找到 origin/${branch}"
       skipped=$((skipped + 1))
       continue
     fi
 
-    git -C "$submodule_dir" fetch origin main
-    if git -C "$submodule_dir" show-ref --verify --quiet refs/heads/main; then
-      git -C "$submodule_dir" checkout main
+    git -C "$submodule_dir" fetch origin "$branch"
+    if git -C "$submodule_dir" show-ref --verify --quiet "refs/heads/${branch}"; then
+      git -C "$submodule_dir" checkout "$branch"
     else
-      git -C "$submodule_dir" checkout -b main --track origin/main
+      git -C "$submodule_dir" checkout -b "$branch" --track "origin/${branch}"
     fi
-    git -C "$submodule_dir" pull --ff-only origin main
+    git -C "$submodule_dir" pull --ff-only origin "$branch"
     updated=$((updated + 1))
   done
 
@@ -534,11 +554,11 @@ create_uv_env() {
 
   lr_env_create_uv_venv "$selected_python_version" "$venv_path"
   echo ">>> uv 虚拟环境创建完成: $venv_path（--system-site-packages）"
-  if [[ -n "${LR_ENV_ROS2_WORKSPACE:-}" ]]; then
-    lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE"
-    echo ">>> 已根据 .fa-env.toml 为 venv 写入 ROS2 activate 挂钩。"
+  if [[ -n "${LR_ENV_ROS2_WORKSPACE:-}" || -n "${LR_ENV_FASIM_ISAAC_ROOT:-}" ]]; then
+    lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE" "$LR_ENV_FASIM_ISAAC_ROOT"
+    echo ">>> 已根据 .fa-env.toml 为 venv 写入 ROS2 / FaSim activate 挂钩。"
   else
-    echo ">>> 提示: 执行 ./init.sh ros2-workspace 后，source .venv/bin/activate 会自动 source ROS2，并注册 ros2-stack 补全。"
+    echo ">>> 提示: 执行 ./init.sh ros2-workspace 或 ./init.sh fasim-isaac 后，activate 会自动配置环境变量。"
   fi
 }
 
@@ -680,9 +700,33 @@ install_roboapi_fasim() {
   echo ">>> roboapi-fasim 安装完成。"
 }
 
+install_fasim_motrix() {
+  local motrix_dir="$ROOT_DIR/submodules/fasim-motrix"
+  _activate_install_env
+  if ! is_git_worktree "$motrix_dir"; then
+    echo "未检出 submodules/fasim-motrix。请先 ./init.sh submodules submodules/fasim-motrix"
+    return 1
+  fi
+  echo ">>> 使用 backend=$LR_ENV_BACKEND，安装 fasim-motrix（editable + ros2 extra，并固定 numpy<2）"
+  (
+    set +u
+    lr_env_activate "$ROOT_DIR"
+    case "$LR_ENV_BACKEND" in
+      uv)
+        uv pip install -e "${motrix_dir}[ros2]" "numpy>=1.26,<2"
+        ;;
+      conda|*)
+        python -m pip install -e "${motrix_dir}[ros2]" "numpy>=1.26,<2"
+        ;;
+    esac
+  )
+  echo ">>> fasim-motrix 安装完成（已提供 fasim-motrix CLI）。"
+  echo "    建议配置默认 FaSim-Isaac 路径: ./init.sh fasim-isaac"
+}
+
 install_checked_submodules() {
   local path_line
-  local have_interface=0 have_composer=0 have_hug=0 have_wuji=0 have_fasim=0
+  local have_interface=0 have_composer=0 have_hug=0 have_wuji=0 have_fasim=0 have_motrix=0
   local skipped=()
   local actions=0
 
@@ -698,6 +742,7 @@ install_checked_submodules() {
       submodules/hug) have_hug=1 ;;
       submodules/wuji-retargeting) have_wuji=1 ;;
       submodules/roboapi-fasim) have_fasim=1 ;;
+      submodules/fasim-motrix) have_motrix=1 ;;
       *)
         skipped+=("$path_line")
         ;;
@@ -730,6 +775,11 @@ install_checked_submodules() {
 
   if [[ "$have_fasim" -eq 1 ]]; then
     install_roboapi_fasim
+    actions=$((actions + 1))
+  fi
+
+  if [[ "$have_motrix" -eq 1 ]]; then
+    install_fasim_motrix
     actions=$((actions + 1))
   fi
 
@@ -900,6 +950,104 @@ configure_ros2_workspace_source() {
   fi
 }
 
+configure_fasim_isaac_root() {
+  local isaac_input="" isaac_stored="" default_path=""
+  local apply_all=0 hook_choice="" expanded=""
+  local sibling_isaac=""
+
+  lr_env_load_config "$ROOT_DIR"
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --path)
+        if [[ -z "${2:-}" ]]; then
+          echo "用法: $0 fasim-isaac [--path <目录>] [--all]"
+          exit 1
+        fi
+        isaac_input="$2"
+        shift 2
+        ;;
+      --path=*)
+        isaac_input="${1#--path=}"
+        shift
+        ;;
+      --all)
+        apply_all=1
+        shift
+        ;;
+      *)
+        echo "未知参数: $1"
+        print_usage
+        exit 1
+        ;;
+    esac
+  done
+
+  sibling_isaac="$(dirname "$ROOT_DIR")/FaSim-Isaac"
+  if [[ -n "${LR_ENV_FASIM_ISAAC_ROOT:-}" ]]; then
+    default_path="$LR_ENV_FASIM_ISAAC_ROOT"
+  elif [[ -d "$sibling_isaac" ]]; then
+    default_path="$(cd "$sibling_isaac" && pwd -P)"
+  elif [[ -d "${HOME}/libraries/FaSim-Isaac" ]]; then
+    default_path="${HOME}/libraries/FaSim-Isaac"
+  else
+    default_path="~/libraries/FaSim-Isaac"
+  fi
+
+  if [[ -z "$isaac_input" ]]; then
+    read -r -p "输入 FaSim-Isaac 根目录路径（默认 ${default_path}）: " isaac_input
+    isaac_input="${isaac_input:-$default_path}"
+  fi
+
+  expanded="$(lr_env_expand_path "$isaac_input")"
+  if [[ ! -d "$expanded" ]]; then
+    echo ">>> WARN: 目录暂不存在: $expanded（仍会记录配置，请确认路径正确）"
+  fi
+
+  isaac_stored="$isaac_input"
+  lr_env_set_fasim_isaac_root "$isaac_stored"
+  echo ">>> 已写入 .fa-env.toml [fasim].isaac_root = $isaac_stored"
+
+  if [[ "$apply_all" -eq 0 && -t 0 && -t 1 && -z "${FASIM_ISAAC_NONINTERACTIVE:-}" ]]; then
+    read -r -p "是否为 conda 与 uv 都写入 activate 挂钩？[y/N]: " hook_choice
+  fi
+  if [[ "$apply_all" -eq 1 || "$hook_choice" =~ ^[Yy]$ ]]; then
+    echo ">>> 为 conda 与 uv 环境写入 activate 挂钩..."
+    lr_env_apply_ros2_hooks "" 1 "$isaac_stored"
+  else
+    echo ">>> 按 backend=$LR_ENV_BACKEND 写入 activate 挂钩..."
+    lr_env_apply_ros2_hooks "" 0 "$isaac_stored"
+  fi
+}
+
+configure_shell_alias() {
+  local explicit_rc=""
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --rc)
+        if [[ -z "${2:-}" ]]; then
+          echo "用法: $0 shell-alias [--rc <文件>]"
+          exit 1
+        fi
+        explicit_rc="$2"
+        shift 2
+        ;;
+      --rc=*)
+        explicit_rc="${1#--rc=}"
+        shift
+        ;;
+      *)
+        echo "未知参数: $1"
+        print_usage
+        exit 1
+        ;;
+    esac
+  done
+
+  lr_env_install_shell_alias "$explicit_rc"
+  echo ">>> 完成。请在当前终端执行 'source ~/.bashrc'（或新开终端），之后在任意路径运行 'fa-lerobot' 即可激活环境。"
+}
+
 configure_nju_pypi_mirror() {
   local pip_config_dir="$HOME/.config/pip"
   local pip_config_file="$pip_config_dir/pip.conf"
@@ -1033,6 +1181,7 @@ doctor_modules() {
   local iface_dir="$ROOT_DIR/submodules/ros2_robot_interface"
   local rac_dir="$ROOT_DIR/$ROBOT_ACTION_COMPOSER_SUBMODULE_PATH"
   local wuji_dir="$ROOT_DIR/submodules/wuji-retargeting"
+  local motrix_dir="$ROOT_DIR/submodules/fasim-motrix"
 
   _doc_ok() { echo "  [ok] $*"; }
   _doc_miss() { echo "  [缺失] $*"; missing=1; }
@@ -1049,6 +1198,11 @@ doctor_modules() {
     _doc_ok "子模块 robot_action_composer"
   else
     _doc_miss "子模块 robot_action_composer → ./init.sh submodules-core"
+  fi
+  if git -C "$motrix_dir" rev-parse --git-dir >/dev/null 2>&1; then
+    _doc_ok "子模块 fasim-motrix"
+  else
+    _doc_miss "子模块 fasim-motrix → ./init.sh submodules submodules/fasim-motrix （不用 Motrix 仿真可忽略）"
   fi
   if git -C "$hug_dir" rev-parse --git-dir >/dev/null 2>&1; then
     _doc_ok "子模块 hug（git；权重和 MANO 另计）"
@@ -1093,6 +1247,11 @@ doctor_modules() {
     else
       _doc_miss "wuji-sdk → ./init.sh install-grasp （当前参考手型需要；其它手型可忽略）"
     fi
+    if "$py" -c "import fasim_motrix, motrixsim" >/dev/null 2>&1; then
+      _doc_ok "fasim-motrix + motrixsim（Motrix 仿真栈）"
+    else
+      _doc_miss "fasim-motrix → ./init.sh install-motrix （不用 Motrix 仿真可忽略）"
+    fi
     if "$py" -c "import rclpy" >/dev/null 2>&1; then
       _doc_ok "rclpy"
     else
@@ -1120,6 +1279,24 @@ doctor_modules() {
     _doc_ok "MANO_RIGHT.pkl"
   else
     _doc_miss "MANO_RIGHT.pkl 需注册下载 https://mano.is.tue.mpg.de/ → assets/mano_models/models/"
+  fi
+
+  if [[ -n "${LR_ENV_FASIM_ISAAC_ROOT:-}" ]]; then
+    local expanded_isaac
+    expanded_isaac="$(lr_env_expand_path "$LR_ENV_FASIM_ISAAC_ROOT")"
+    if [[ -d "$expanded_isaac" ]]; then
+      _doc_ok "FaSim-Isaac 路径 $expanded_isaac"
+    else
+      _doc_miss "FaSim-Isaac 目录不存在: $expanded_isaac → ./init.sh fasim-isaac"
+    fi
+  else
+    _doc_miss "FaSim-Isaac 路径未配置 → ./init.sh fasim-isaac"
+  fi
+
+  if grep -qF "# >>> lerobot_ros2 fa-lerobot >>>" "${HOME}/.bashrc" 2>/dev/null; then
+    _doc_ok "全局激活命令 fa-lerobot（~/.bashrc）"
+  else
+    _doc_miss "全局激活命令 fa-lerobot → ./init.sh shell-alias"
   fi
 
   echo
@@ -1194,6 +1371,7 @@ build_main_menu() {
   menu_add_header "[环境与安装]"
   menu_add "env" "按当前 backend 创建环境"
   menu_add "install" "安装任务编排（interface + composer；不含灵巧手）"
+  menu_add "install-motrix" "安装 fasim-motrix（Motrix 仿真桥接，可选）"
   menu_add "install-grasp" "安装抓取 extras（viser + wuji-sdk，可选）"
   menu_add "install-lerobot" "安装 lerobot 相关（PyTorch + lerobot + 插件）"
   menu_add "hug-env" "配置 HUG 独立 venv（Python 3.10，可选）"
@@ -1213,6 +1391,8 @@ build_main_menu() {
     menu_add "uv-mirror" "配置 uv PyPI 镜像（清华）"
   fi
   menu_add "ros2-workspace" "配置 ROS2 工作空间"
+  menu_add "fasim-isaac" "配置默认 FaSim-Isaac 路径"
+  menu_add "shell-alias" "安装全局激活命令 fa-lerobot（写入 ~/.bashrc）"
   menu_add "set-backend" "切换 backend (conda/uv)"
   if [[ "$LR_ENV_BACKEND" == "conda" ]]; then
     menu_add "conda-runtime" "配置 conda 运行时库"
@@ -1358,6 +1538,9 @@ run_main_menu_choice() {
     install)
       install_motion_stack
       ;;
+    install-motrix)
+      install_fasim_motrix
+      ;;
     install-grasp)
       install_grasp_extras
       ;;
@@ -1396,6 +1579,12 @@ run_main_menu_choice() {
       ;;
     ros2-workspace)
       configure_ros2_workspace_source
+      ;;
+    fasim-isaac)
+      configure_fasim_isaac_root
+      ;;
+    shell-alias)
+      configure_shell_alias
       ;;
     set-backend)
       read -r -p "输入 backend [conda/uv]（当前 $LR_ENV_BACKEND）: " backend_choice
@@ -1459,6 +1648,10 @@ main() {
       parse_install_backend_args "${@:2}"
       install_checked_submodules
       ;;
+    install-motrix)
+      parse_install_backend_args "${@:2}"
+      install_fasim_motrix
+      ;;
     install-grasp)
       parse_install_backend_args "${@:2}"
       install_grasp_extras
@@ -1478,6 +1671,12 @@ main() {
       ;;
     ros2-workspace)
       configure_ros2_workspace_source "${@:2}"
+      ;;
+    fasim-isaac)
+      configure_fasim_isaac_root "${@:2}"
+      ;;
+    shell-alias)
+      configure_shell_alias "${@:2}"
       ;;
     pypi-mirror)
       configure_nju_pypi_mirror
