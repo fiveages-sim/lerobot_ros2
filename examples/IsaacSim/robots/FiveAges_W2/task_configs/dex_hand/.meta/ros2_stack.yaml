@@ -1,4 +1,4 @@
-# 仅覆盖 task_configs/dex_hand/，不合并进 basic_demo / projets。
+# 仅覆盖 task_configs/dex_hand/，不合并进 basic_demo。
 #
 # EastRural 无专用地图。勿用默认 warehouse_with_forklifts：静态障碍与空旷桌场景不一致时，
 # Nav2 会绕「假货架」走出很远。本目录提供全空闲 open map（map↔world 仍恒等）。

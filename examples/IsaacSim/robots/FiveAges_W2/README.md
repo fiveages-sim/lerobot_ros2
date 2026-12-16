@@ -12,7 +12,7 @@
 
 - `robot.yaml` — 机器人参数与可选 `ros2_stack`（运控/导航默认启动）
 - `task_configs/*.yaml` — 任务编排 YAML（需 PyYAML）。见 `docs/TASK_CONFIG_YAML.md`
-- `task_configs/<场景>/.meta/ros2_stack.yaml` — 场景级导航/运控覆盖（如 Wind turbo blade 的 `map` / `profile`）；见 `docs/ROS2_STACK.md`
+- `task_configs/<场景>/.meta/ros2_stack.yaml` — 场景级导航/运控覆盖（如 `dex_hand` 的 `map` / `profile`）；见 `docs/ROS2_STACK.md`
 
 启动运控与导航：
 
@@ -21,12 +21,7 @@ cd examples/IsaacSim
 ros2-stack launch --robot fiveages_w2
 ```
 
-交互菜单里可以选择任务组。例如叶片场景：
-
-```bash
-ros2-stack launch --robot fiveages_w2 --group "projets/siemens/Wind turbo blade" --force-nav
-motion-generation --robot fiveages_w2 --task-key transfer_blade --ensure-ros2-stack
-```
+交互菜单里可以选择通用示例任务组（`basic_demo`、`dex_hand`）。客户项目编排已迁移至 `FaSim-Isaac/environment/fa-project-usd/<客户>/<项目>/`（在项目 USDA 中通过 `ROS=fiveages` 内置启动运控/导航），可在项目目录下直接执行 `motion-generation --robot fiveages_w2 --task-key <task_key>`。
 
 导航靠近后再用 Wuji Hand2 抓取。仿真场景是 FaSim-Isaac 的 `wuji_hand2_new.usda`。`robot.yaml` 里的 `robot_profile` 要改成这台电脑上运控工作空间的绝对路径（`config/robot.profiles/wuji_hand2.yaml`），不要提交这行改动。
 
