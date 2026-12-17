@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "robot": "fiveages_w2",
+  "online_ready": false,
+  "status": "experimental schema template; live observation/frame/mode validation required",
+  "action_semantics": "absolute_ee_xyzw_gripper",
+  "frame": "world",
+  "controller_frame": "world",
+  "period": 0.05,
+  "action_names": [
+    "left_ee.pos.x",
+    "left_ee.pos.y",
+    "left_ee.pos.z",
+    "left_ee.quat.x",
+    "left_ee.quat.y",
+    "left_ee.quat.z",
+    "left_ee.quat.w",
+    "right_ee.pos.x",
+    "right_ee.pos.y",
+    "right_ee.pos.z",
+    "right_ee.quat.x",
+    "right_ee.quat.y",
+    "right_ee.quat.z",
+    "right_ee.quat.w",
+    "left_gripper.pos",
+    "right_gripper.pos"
+  ],
+  "state_names": [
+    "body_joint1",
+    "body_joint2",
+    "fl_steer_joint",
+    "fr_steer_joint",
+    "rl_steer_joint",
+    "rr_steer_joint",
+    "body_joint3",
+    "fl_wheel_joint",
+    "fr_wheel_joint",
+    "rl_wheel_joint",
+    "rr_wheel_joint",
+    "body_joint4",
+    "right_joint1",
+    "left_joint1",
+    "head_joint1",
+    "right_joint2",
+    "left_joint2",
+    "head_joint2",
+    "right_joint3",
+    "left_joint3",
+    "right_joint4",
+    "left_joint4",
+    "right_joint5",
+    "left_joint5",
+    "right_joint6",
+    "left_joint6",
+    "right_joint7",
+    "left_joint7",
+    "right_gripper_joint",
+    "right_right_finger_joint",
+    "left_gripper_joint",
+    "left_right_finger_joint"
+  ],
+  "required_observations": [
+    "observation.state",
+    "observation.images.body_lower",
+    "observation.images.body_upper",
+    "observation.images.head"
+  ],
+  "observation_max_age": 0.15,
+  "observation_max_skew": 0.05,
+  "quaternion_norm_range": [
+    0.8,
+    1.2
+  ],
+  "required_modes": {
+    "fsm": 3,
+    "base_state": 0,
+    "bimanual_state": 0,
+    "left_arm_state": 1,
+    "right_arm_state": 1,
+    "body_state": 3,
+    "home_joint_reference_enabled": false,
+    "head_state": 2
+  },
+  "cameras": {
+    "observation.images.body_lower": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": null,
+      "geometry_verified": false,
+      "capture_prim": "/World/FiveAges_W2/body_link4/Torso/stand_link3/body_link4/body_camera2/body_camera2"
+    },
+    "observation.images.body_upper": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": null,
+      "geometry_verified": false,
+      "capture_prim": "/World/FiveAges_W2/body_link4/Torso/stand_link3/body_link4/body_camera1/body_camera1"
+    },
+    "observation.images.head": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": null,
+      "geometry_verified": false,
+      "capture_prim": "/World/FiveAges_W2/Head_V1/head_link2/head_camera/head_camera"
+    }
+  },
+  "arms": [
+    {
+      "name": "left",
+      "pose_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "gripper_index": 14,
+      "pose_topic": "/left_target",
+      "gripper_topic": "/left_gripper_controller/target_percent"
+    },
+    {
+      "name": "right",
+      "pose_indices": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "gripper_index": 15,
+      "pose_topic": "/right_target",
+      "gripper_topic": "/right_gripper_controller/target_percent"
+    }
+  ]
+}

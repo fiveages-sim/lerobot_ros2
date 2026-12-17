@@ -4,12 +4,18 @@
 LR_ENV_DEFAULT_BACKEND="uv"
 LR_ENV_DEFAULT_CONDA_NAME="lerobot-ros2"
 LR_ENV_DEFAULT_UV_VENV=".venv"
+# 独立训练/导出环境；setup-infer-env 可补齐在线推理接口。
+# NumPy 2 与系统 cv_bridge ABI 不兼容，不能与编排环境混装。
+LR_ENV_DEFAULT_UV_TRAIN_VENV=".venv-train"
+# lerobot 版本：与 README / .fa-env.toml.example 保持一致（0.5.1）。
+# SDG 用 .venv-train 安装 PyPI 版本；纯编排 .venv 不要求 LeRobot。
 LR_ENV_DEFAULT_LEROBOT_VERSION="0.5.1"
 
 LR_ENV_BACKEND_OVERRIDE="${LR_ENV_BACKEND_OVERRIDE:-}"
 LR_ENV_BACKEND=""
 LR_ENV_CONDA_NAME=""
 LR_ENV_UV_VENV=""
+LR_ENV_UV_TRAIN_VENV=""
 LR_ENV_ROS2_WORKSPACE=""
 LR_ENV_LEROBOT_VERSION=""
 
@@ -55,9 +61,6 @@ lr_env_ensure_config_file() {
 # lerobot_ros2 运行时环境配置
 
 backend = "uv"
-
-[conda]
-name = "lerobot-ros2"
 
 [uv]
 venv = ".venv"
@@ -170,14 +173,18 @@ lr_env_create_uv_venv() {
   local venv_path="$2"
   local python_exe=""
 
+  # **不加 --system-site-packages**：rclpy / cv_bridge / cv2 等 ROS 包由
+  # `source /opt/ros/jazzy/setup.bash` 通过 PYTHONPATH 提供，与 venv 无关。
+  # 加了反而会把系统 numpy/opencv 混进来，和 venv 里的版本打架。
+  # 这样 venv 与系统 ROS 完全隔离，别人 clone 后按 README source ROS 即可。
   if python_exe="$(lr_env_resolve_system_python "$want_version")"; then
     echo ">>> 使用系统解释器: $python_exe"
-    uv venv --python "$python_exe" --system-site-packages "$venv_path"
+    uv venv --python "$python_exe" "$venv_path"
     return 0
   fi
 
   echo ">>> WARN: 未找到 Python ${want_version} 的系统解释器，回退为 uv 托管的 Python ${want_version}"
-  uv venv --python "$want_version" --system-site-packages "$venv_path"
+  uv venv --python "$want_version" "$venv_path"
 }
 
 lr_env_load_config() {
@@ -194,13 +201,22 @@ lr_env_load_config() {
   LR_ENV_BACKEND="$LR_ENV_DEFAULT_BACKEND"
   LR_ENV_CONDA_NAME="$LR_ENV_DEFAULT_CONDA_NAME"
   LR_ENV_UV_VENV="$LR_ENV_DEFAULT_UV_VENV"
+  LR_ENV_UV_TRAIN_VENV="$LR_ENV_DEFAULT_UV_TRAIN_VENV"
   LR_ENV_ROS2_WORKSPACE=""
   LR_ENV_LEROBOT_VERSION="$LR_ENV_DEFAULT_LEROBOT_VERSION"
 
   lr_env_ensure_config_file
-  cfg="$(lr_env_primary_config_file)"
+  # 先加载共享配置，再逐项应用本地覆盖。
+  local cfgs=()
+  [[ -f "$root/.fa-env.toml" ]] && cfgs+=("$root/.fa-env.toml")
+  [[ -f "$root/.fa-env.local.toml" ]] && cfgs+=("$root/.fa-env.local.toml")
+  # 兜底：若上面都没有，用原来的探测逻辑
+  if [[ ${#cfgs[@]} -eq 0 ]]; then
+    cfg="$(lr_env_primary_config_file)"
+    [[ -n "$cfg" ]] && cfgs+=("$cfg")
+  fi
 
-  if [[ -n "$cfg" ]]; then
+  for cfg in "${cfgs[@]}"; do
     file_val="$(lr_env_toml_get "$cfg" "" "backend" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_BACKEND="$file_val"
 
@@ -210,12 +226,15 @@ lr_env_load_config() {
     file_val="$(lr_env_toml_get "$cfg" "uv" "venv" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_UV_VENV="$file_val"
 
+    file_val="$(lr_env_toml_get "$cfg" "uv" "train_venv" 2>/dev/null || true)"
+    [[ -n "$file_val" ]] && LR_ENV_UV_TRAIN_VENV="$file_val"
+
     file_val="$(lr_env_toml_get "$cfg" "ros2" "workspace" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_ROS2_WORKSPACE="$file_val"
 
     file_val="$(lr_env_toml_get "$cfg" "lerobot" "version" 2>/dev/null || true)"
     [[ -n "$file_val" ]] && LR_ENV_LEROBOT_VERSION="$file_val"
-  fi
+  done
 
   if [[ -n "$user_backend" ]]; then
     LR_ENV_BACKEND="$user_backend"
@@ -226,61 +245,49 @@ lr_env_uv_venv_path() {
   lr_env_expand_path "${LR_ENV_UV_VENV:-$LR_ENV_DEFAULT_UV_VENV}"
 }
 
+lr_env_uv_train_venv_path() {
+  lr_env_expand_path "${LR_ENV_UV_TRAIN_VENV:-$LR_ENV_DEFAULT_UV_TRAIN_VENV}"
+}
+
 lr_env_set_toml_value() {
   local file="$1"
   local section="$2"
   local key="$3"
   local value="$4"
   local tmp
-  local in_target=0
-  local replaced=0
-  local line current_section=""
-
+  local in_target=0 found=0 replaced=0 line
   lr_env_ensure_config_file
   [[ -f "$file" ]] || return 1
-
+  tmp="$(mktemp "$file.XXXXXX")" || return 1
   if [[ -z "$section" ]]; then
     in_target=1
+    found=1
   fi
-
-  tmp="$(mktemp)"
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ ^\[([^]]+)\]$ ]]; then
-      current_section="${BASH_REMATCH[1]}"
-      if [[ -z "$section" ]]; then
-        in_target=0
-      else
-        [[ "$current_section" == "$section" ]] && in_target=1 || in_target=0
+    if [[ "$line" =~ ^[[:space:]]*\[([^]]+)\] ]]; then
+      if (( in_target && !replaced )); then
+        printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+        replaced=1
       fi
-      printf '%s\n' "$line" >>"$tmp"
-      continue
+      in_target=0
+      if [[ "${BASH_REMATCH[1]}" == "$section" ]]; then
+        in_target=1
+        found=1
+      fi
     fi
-
-    if [[ "$in_target" -eq 1 && "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
+    if [[ "$in_target" == 1 && "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
       printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
       replaced=1
-      continue
-    fi
-
-    printf '%s\n' "$line" >>"$tmp"
-  done <"$file"
-
-  if [[ "$replaced" -eq 0 ]]; then
-    if [[ -n "$section" ]]; then
-      if ! grep -q "^\[${section}\]" "$file"; then
-        printf '\n[%s]\n' "$section" >>"$tmp"
-      fi
-      printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
     else
-      sed -i "1i${key} = \"${value}\"" "$file" 2>/dev/null || {
-        printf '%s = "%s"\n' "$key" "$value" | cat - "$file" >"$tmp"
-        mv "$tmp" "$file"
-        return 0
-      }
-      return 0
+      printf '%s\n' "$line" >>"$tmp"
     fi
+  done <"$file"
+  if (( !found )); then
+    printf '\n[%s]\n' "$section" >>"$tmp"
   fi
-
+  if (( !replaced )); then
+    printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+  fi
   mv "$tmp" "$file"
 }
 
@@ -295,12 +302,8 @@ lr_env_set_backend() {
       ;;
   esac
   lr_env_ensure_config_file
-  cfg="$(lr_env_root_dir)/.fa-env.toml"
-  if grep -qE '^[[:space:]]*backend[[:space:]]*=' "$cfg"; then
-    sed -i -E "s/^[[:space:]]*backend[[:space:]]*=.*/backend = \"${new_backend}\"/" "$cfg"
-  else
-    lr_env_set_toml_value "$cfg" "" "backend" "$new_backend"
-  fi
+  cfg="$(lr_env_primary_config_file)"
+  lr_env_set_toml_value "$cfg" "" "backend" "$new_backend"
   LR_ENV_BACKEND="$new_backend"
   echo ">>> 已设置 backend=$new_backend（$cfg）"
 }
@@ -309,7 +312,7 @@ lr_env_set_ros2_workspace() {
   local ws_path="$1"
   local cfg
   lr_env_ensure_config_file
-  cfg="$(lr_env_root_dir)/.fa-env.toml"
+  cfg="$(lr_env_primary_config_file)"
   lr_env_set_toml_value "$cfg" "ros2" "workspace" "$ws_path"
   LR_ENV_ROS2_WORKSPACE="$ws_path"
 }
@@ -503,7 +506,7 @@ lr_env_write_uv_ros2_hook() {
   cat >"$hook_script" <<EOF
 #!/usr/bin/env bash
 # 由 ./init.sh ros2-workspace 生成，source .venv/bin/activate 时自动执行
-_LR_ROS2_WS="${ws_path}"
+_LR_ROS2_WS=$(printf %q "$ws_path")
 if [[ -f "\${_LR_ROS2_WS}/install/setup.bash" ]]; then
     set +u
     # shellcheck disable=SC1091
@@ -530,8 +533,10 @@ EOF
     mv "${activate_file}.tmp" "$activate_file"
   fi
 
+  if [[ -n "$(tail -c 1 "$activate_file")" ]]; then
+    printf '\n' >>"$activate_file"
+  fi
   cat >>"$activate_file" <<EOF
-
 $marker_begin
 if [[ -n "\${VIRTUAL_ENV:-}" && -f "\${VIRTUAL_ENV}/bin/lr_ros2_workspace.sh" ]]; then
     # shellcheck disable=SC1091

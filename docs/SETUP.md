@@ -4,12 +4,12 @@
 
 | 路径 | 做什么 | 不包含 |
 |------|--------|--------|
-| **任务编排** | `ros2-stack` 起运控，`motion-generation` 按 YAML 跑技能序列 | HUG、MANO、手型 retarget |
+| **任务编排** | 复用 Isaac 内部运控，或用 `ros2-stack` 起外部运控；`motion-generation` 按 YAML 跑技能序列 | HUG、MANO、手型 retarget |
 | **灵巧手抓取（可选）** | `grasp-generation` 手动 Viser，或技能 `dex_hand.auto_grasp` 接进同一条任务队列 | 不替换上面的编排 |
 
 参考实现是 **FiveAges W2 + Wuji Hand2**：`examples/IsaacSim/robots/FiveAges_W2/`。换机器人时复制 `grasp_generation.yaml` / `robot.yaml`，改相机、坐标系和 `hand_profile`。没有这份抓取配置的机器人，仍然可以只用任务编排。
 
-前置：Ubuntu 上的 ROS 2（本仓在 Jazzy 上用过）、Python 3.12、[uv](https://docs.astral.sh/uv/) 或 Conda。Isaac Sim、USD、运控工作空间不在本仓库里，见 [`examples/IsaacSim/README.md`](../examples/IsaacSim/README.md)。
+前置：Ubuntu 上的 ROS 2（本仓在 Jazzy 上用过）、Python 3.12、[uv](https://docs.astral.sh/uv/)。Isaac Sim、USD、运控工作空间不在本仓库里，见 [`examples/IsaacSim/README.md`](../examples/IsaacSim/README.md)。
 
 ## 1. 只要任务编排
 
@@ -18,17 +18,18 @@ git clone git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 ./init.sh all-motion
 ./init.sh ros2-workspace          # 把 ROS 2 工作空间写进激活脚本
-source .venv/bin/activate         # backend=conda 时改为 conda activate
+source .venv/bin/activate
 ```
 
 `all-motion` 只检出 `ros2_robot_interface` 和 `robot_action_composer`，并装进父仓环境。不会下载 HUG，也不会装 `wuji-sdk`。
 
 ```bash
+# Isaac 内置运控已启动的情况：
 cd examples/IsaacSim
-ros2-stack launch --robot <robot_key>
-# 另一个已激活同一环境的终端：
-motion-generation --robot <robot_key>
+motion-generation --robot <robot_key> --no-reset --no-ensure-ros2-stack
 ```
+
+外部 topic-based 控制路径才另行用 `ros2-stack launch`。两条路径的配置与验收见 [SDG 接入](SDG_INTEGRATION.md)。
 
 检查缺什么（只打印，不安装）：
 
@@ -98,7 +99,7 @@ Viser 操作、特权选物、`click_prim`、close 执行器 B0–B5，见 [`sub
 ## 4. 常见坑（配置阶段）
 
 - 系统 `pip` 在 Ubuntu 上会报 `externally-managed-environment`。用 `./init.sh`，或父仓环境里的 `uv pip`，本地包加 `--no-deps`（`rclpy` 来自 ROS，不是 PyPI）。
-- `./init.sh all` / `install-lerobot` 会把 NumPy 升到 2.x。只做抓取和编排时用 `all-motion` 或 `all-grasp`，不要为了录制去污染这套环境。
+- `./init.sh all` 为 uv 分别创建编排和训练环境。在线推理还需 `./init.sh setup-infer-env`。旧命令 `install-lerobot` 会升级当前环境的 NumPy，请勿在编排环境中执行。
 - 激活脚本会 source `.fa-env.toml` 里的 ROS 2 工作空间。没配过就 `./init.sh ros2-workspace`。
 - 缺模块时 CLI 会打印缺什么、用哪条 `init.sh` 补。这不改变抓取或编排的执行逻辑；补齐后按原来的命令再跑。
 
