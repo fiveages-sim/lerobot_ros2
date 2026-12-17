@@ -47,18 +47,20 @@ git submodule update --init \
 | 仿真 | 当前 SDG/内部运控链路使用 Isaac Sim 6.2.0 及以上和 FaSim-Isaac；旧示例的 6.0/6.1 记录不代表该链路兼容。只做实机录制可以不装 |
 | 运控 | 已编译的 ROS 2 工作空间。W2 参考目录是 `~/fa_w2_ws`，以你机器上的路径为准 |
 | 导航 | `ros-jazzy-navigation2`、`ros-jazzy-nav2-bringup`，并与 `ros-jazzy-behaviortree-cpp` 版本对齐 |
-| 灵巧手推理 | NVIDIA 驱动和 CUDA。只跑编排可以不装 |
+| 灵巧手推理 | 需要 NVIDIA 驱动和 CUDA。只运行编排客户端可跳过 HUG，本机运行 Isaac Sim 仍需兼容的显卡和驱动 |
 | MANO | 许可模型，需在 [mano.is.tue.mpg.de](https://mano.is.tue.mpg.de/) 注册后自行放入，脚本不会下载 |
 
 编排和灵巧手共用父环境，NumPy 保持 1.x，这样才和 ROS 2 的系统 OpenCV 兼容。录制和策略推理会安装 NumPy 2，给 lerobot 0.5 使用，请另建环境，不要和抓取混在一起。
 
 ## 安装
 
+新电脑使用 `lerobot_ros2` 和 `FaSim-Isaac` 的 `main`。`./init.sh all-motion` 按本仓锁定的提交初始化编排接口和 composer。SDG 场景、机器人和通用环境由 FaSim 管理，按其 `docs/SDG_HANDBOOK.md` 第 1 节检出指定提交。W2 还需要 robots 内的 Gen2。详见[SDG 接入](docs/SDG_INTEGRATION.md)。
+
 <details>
 <summary>方式一：脚本安装（推荐）</summary>
 
 ```bash
-git clone git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 
 # 只做任务编排
@@ -118,9 +120,9 @@ submodules/hug/assets/mano_models/models/MANO_RIGHT.pkl
 <summary>方式二：手动安装（只装任务编排）</summary>
 
 ```bash
-git clone git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
-git submodule update --init -- \
+git submodule update --init --checkout -- \
   submodules/ros2_robot_interface \
   submodules/robot_action_composer
 
@@ -166,7 +168,7 @@ which motion-generation
 
 先确定任务目录和运控启动方式。仓库内的示例使用 `examples/IsaacSim`。项目任务使用 FaSim 资产中的工作区，例如 G1D 试管任务位于 `Sinopec/2026-10 Test Tube Picking/motion/G1D`，任务名为 `pick_tube_full`。
 
-**Isaac 内置运控**。SDG 场景先切到 PhysX，再打开场景，确认 `ROS=fiveages`，点击 Play 并确认控制器 active。在已激活编排环境的终端运行以下示例。
+**Isaac 内置运控**。SDG 场景先切到 PhysX，再打开场景，确认 `ROS=fiveages`。G1D、W2 直接 Play，双足 G1 由独立站立策略触发 Play。确认所需控制器 active。在已激活编排环境的终端运行以下示例。
 
 ```bash
 WORKSPACE="$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D"

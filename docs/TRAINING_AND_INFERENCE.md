@@ -9,10 +9,10 @@ G1D 参考流程，2026-12-02。完整资产与采集部署见 FaSim-Isaac 的 `
 ```bash
 cd ~/lerobot_ros2
 ./init.sh setup-train-env
-./init.sh setup-infer-env
+./init.sh setup-infer-env  # 仅在线推理需要
 ```
 
-第一条创建独立环境并安装 Torch 2.7.1/cu128、LeRobot 0.5.1；第二条给该环境补齐本地 ROS interface、composer 配置读取和机器人／相机插件。第二条是本版新增入口，旧分支先更新父仓代码。
+第一条创建独立环境并安装 Torch 2.7.1/cu128、LeRobot 0.5.1；第二条给该环境补齐本地 ROS interface、composer 配置读取和机器人／相机插件。只做导出或离线训练时执行第一条即可。
 
 composer 的包声明仍约束 NumPy 1.x；推理只复用其配置模块，本入口用 `--no-deps` 安装本地接口包，避免把训练环境降回 NumPy 1.x，也避免从 PyPI 安装 ROS 消息包。这是现阶段兼容方案，不能把整个 composer 的 NumPy 2 支持视为已完成。
 

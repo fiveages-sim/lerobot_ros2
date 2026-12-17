@@ -9,7 +9,7 @@
 ## 一键
 
 ```bash
-git clone git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 
 # 只要任务编排：
@@ -17,7 +17,7 @@ cd lerobot_ros2
 ./init.sh ros2-workspace
 
 # 还要灵巧手抓取（含 HUG 环境；MANO 仍要自己放）：
-./init.sh all-grasp
+# ./init.sh all-grasp
 
 source .venv/bin/activate
 ./init.sh doctor
@@ -46,4 +46,4 @@ grasp-generation
 - 用系统 `pip install`（会 `externally-managed-environment`）
 - 在 `submodules/hug/.venv` 里装 `ros2-stack` / `grasp-generation` / `motion-generation`
 - 把环境依赖指到其它 checkout 的 `.venv`
-- 在本仓环境里为了 lerobot 强行装 **NumPy 2.x** 后再跑依赖系统 `cv2` 的抓取（`./init.sh all` / `install-lerobot` 会装 numpy 2；编排和抓取用 `all-motion` / `all-grasp`）
+- 在本仓环境里为了 lerobot 强行装 **NumPy 2.x** 后再跑依赖系统 `cv2` 的抓取（`install-lerobot` 会升级当前环境。`./init.sh all` 使用 uv 分开创建编排和训练环境）

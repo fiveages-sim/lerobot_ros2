@@ -24,12 +24,12 @@ clone 部署 **不需要** 跑这些：
 ## 推荐部署
 
 ```bash
-git clone git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 ./init.sh all-motion          # 运控 + 任务编排，不含灵巧手
 ./init.sh ros2-workspace
 # 需要抓取时：
-./init.sh all-grasp           # 或分步 install-grasp && hug-env
+# ./init.sh all-grasp         # 可选，包含独立 HUG 环境
 ./init.sh doctor
 source .venv/bin/activate
 ```

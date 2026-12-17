@@ -14,19 +14,21 @@
 ## 1. 只要任务编排
 
 ```bash
-git clone git@github.com:fiveages-sim/lerobot_ros2.git
+git clone --branch main --no-recurse-submodules git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 ./init.sh all-motion
 ./init.sh ros2-workspace          # 把 ROS 2 工作空间写进激活脚本
 source .venv/bin/activate
 ```
 
-`all-motion` 只检出 `ros2_robot_interface` 和 `robot_action_composer`，并装进父仓环境。不会下载 HUG，也不会装 `wuji-sdk`。
+以上命令用于新克隆。SDG 配套的 FaSim-Isaac 也使用 `main`，资产按 FaSim 锁定的提交初始化，见[SDG 接入](SDG_INTEGRATION.md)。
+
+`all-motion` 按父仓记录的提交只检出 `ros2_robot_interface` 和 `robot_action_composer`，并装进父仓环境。不会下载 HUG，也不会装 `wuji-sdk`。
 
 ```bash
-# Isaac 内置运控已启动的情况：
+# 仓库内示例需要先将 ROBOT_KEY 设为实际机器人的 key。项目任务见下文 SDG 接入。
 cd examples/IsaacSim
-motion-generation --robot <robot_key> --no-reset --no-ensure-ros2-stack
+motion-generation --robot "${ROBOT_KEY:?请先设置机器人 key}" --no-reset --no-ensure-ros2-stack
 ```
 
 外部 topic-based 控制路径才另行用 `ros2-stack launch`。两条路径的配置与验收见 [SDG 接入](SDG_INTEGRATION.md)。

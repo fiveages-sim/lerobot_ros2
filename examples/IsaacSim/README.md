@@ -66,8 +66,8 @@ ros2 service call /set_simulation_state simulation_interfaces/srv/SetSimulationS
 
 ### 3.1 Isaac Sim 侧
 
-- 按 [robot_usds](https://github.com/fiveages-sim/robot_usds) 配置机器人与场景资产。
-- 打开目标机器人对应的 USD 场景并运行仿真。
+- SDG 使用 FaSim-Isaac `main`，按其 Handbook 第 1 节检出锁定的场景和机器人资产，W2 包括嵌套的 Gen2。
+- 用 `./run.sh --physics newton --kit-profile newton-physx` 启动，在空场景切换并确认 PhysX 后再开 `room.usda`。G1 先启动站立策略，由其触发 Play。G1D 和 W2 直接 Play。
 
 ### 3.2 ROS2 控制侧
 
