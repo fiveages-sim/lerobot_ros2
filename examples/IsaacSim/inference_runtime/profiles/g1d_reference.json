@@ -1,0 +1,142 @@
+{
+  "version": 1,
+  "robot": "unitree_g1d",
+  "online_ready": false,
+  "status": "experimental schema template; live observation/frame/mode validation required",
+  "action_semantics": "absolute_ee_xyzw_gripper",
+  "frame": "world",
+  "controller_frame": "world",
+  "period": 0.05,
+  "action_names": [
+    "left_ee.pos.x",
+    "left_ee.pos.y",
+    "left_ee.pos.z",
+    "left_ee.quat.x",
+    "left_ee.quat.y",
+    "left_ee.quat.z",
+    "left_ee.quat.w",
+    "right_ee.pos.x",
+    "right_ee.pos.y",
+    "right_ee.pos.z",
+    "right_ee.quat.x",
+    "right_ee.quat.y",
+    "right_ee.quat.z",
+    "right_ee.quat.w",
+    "left_gripper.pos",
+    "right_gripper.pos"
+  ],
+  "state_names": [
+    "waist_yaw_joint",
+    "left_shoulder_pitch_joint",
+    "right_shoulder_pitch_joint",
+    "waist_pitch_joint",
+    "left_shoulder_roll_joint",
+    "right_shoulder_roll_joint",
+    "left_shoulder_yaw_joint",
+    "right_shoulder_yaw_joint",
+    "LZ_it_Joint",
+    "left_elbow_joint",
+    "right_elbow_joint",
+    "LZ_mt_Joint",
+    "left_wrist_roll_joint",
+    "right_wrist_roll_joint",
+    "left_wrist_pitch_joint",
+    "right_wrist_pitch_joint",
+    "Left_Wheel_Joint",
+    "Right_Wheel_Joint",
+    "left_wrist_yaw_joint",
+    "right_wrist_yaw_joint",
+    "fl_caster_swivel_joint",
+    "fr_caster_swivel_joint",
+    "rl_caster_swivel_joint",
+    "rr_caster_swivel_joint",
+    "fl_caster_wheel_joint",
+    "fr_caster_wheel_joint",
+    "rl_caster_wheel_joint",
+    "rr_caster_wheel_joint",
+    "left_gripper_joint",
+    "left_gripper_joint1",
+    "right_gripper_joint",
+    "right_gripper_joint1"
+  ],
+  "required_observations": [
+    "observation.state",
+    "observation.images.head",
+    "observation.images.wrist_left",
+    "observation.images.wrist_right"
+  ],
+  "observation_max_age": 0.15,
+  "observation_max_skew": 0.05,
+  "quaternion_norm_range": [
+    0.8,
+    1.2
+  ],
+  "required_modes": {
+    "fsm": 3,
+    "base_state": 0,
+    "bimanual_state": 0,
+    "left_arm_state": 1,
+    "right_arm_state": 1
+  },
+  "cameras": {
+    "observation.images.head": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": "/head_camera/rgb",
+      "geometry_verified": false
+    },
+    "observation.images.wrist_left": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": "/left_hand_camera/rgb",
+      "geometry_verified": false
+    },
+    "observation.images.wrist_right": {
+      "training_hwc": [
+        480,
+        640,
+        3
+      ],
+      "topic": "/right_hand_camera/rgb",
+      "geometry_verified": false
+    }
+  },
+  "arms": [
+    {
+      "name": "left",
+      "pose_indices": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "gripper_index": 14,
+      "pose_topic": "/left_target",
+      "gripper_topic": "/left_gripper_controller/target_percent"
+    },
+    {
+      "name": "right",
+      "pose_indices": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13
+      ],
+      "gripper_index": 15,
+      "pose_topic": "/right_target",
+      "gripper_topic": "/right_gripper_controller/target_percent"
+    }
+  ]
+}

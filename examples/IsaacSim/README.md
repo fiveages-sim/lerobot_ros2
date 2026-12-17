@@ -137,3 +137,5 @@ motion-generation --robot fiveages_w2 --task-key poc_port4_bimanual_carry
 - **`inference.py`**：在线推理时通过 **`robot_action_composer.discovery.registry_loader.load_motion_entries`** 与统一任务配置校验（`runtime_defaults` 仅基础键）读取与 motion/录制 **同一套** `robots/` 资产；策略与 ROS2 循环在 **`online_infer/core.py`**；仿真服务仍用 `common/isaac_ros2_sim_common`。
 
 任务队列运行时（runner、registry、内置 skills）与 **数据集录制**（`robot_action_composer.dataset_recording`、`cli.record_main`）均在 **`robot_action_composer`**；`common/` 保留 Isaac 仿真辅助（如 `isaac_ros2_sim_common`）。
+
+独立的[推理执行入口](inference_runtime/README.md)支持按仿真时间执行动作段、检查观测时间和动作衔接。W2 已做有界在线测试，完整任务成功率尚未验收。通用 W2/G1D 模板默认禁止在线发布，原有推理入口保持不变。
