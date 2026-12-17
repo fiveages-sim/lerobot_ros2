@@ -79,6 +79,24 @@ uv() { printf 'UV'; printf ' <%s>' "$@"; printf '\\n'; }
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('>>> 完成', result.stdout)
 
+    def test_fresh_env_defaults_to_uv_without_invoking_conda(self):
+        repo = Path(__file__).resolve().parents[1]
+        (self.root / 'scripts').mkdir()
+        for name in ['init.sh', 'scripts/lr-env.sh', '.fa-env.toml.example']:
+            (self.root / name).write_bytes((repo / name).read_bytes())
+        for command in ['uv', 'conda']:
+            stub = self.root / command
+            stub.write_text(f'#!/bin/sh\necho "$@" >> "{command}.calls"\n')
+            stub.chmod(0o755)
+        result = subprocess.run(
+            ['bash', 'init.sh', 'env', '3.12'], cwd=self.root,
+            env={'HOME': str(self.root), 'PATH': f'{self.root}:/usr/bin:/bin'},
+            capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.root / 'conda.calls').exists())
+        self.assertIn('venv --python', (self.root / 'uv.calls').read_text())
+        self.assertEqual(tomllib.loads((self.root / '.fa-env.toml').read_text())['backend'], 'uv')
+
     def test_cli_updates_effective_layer_and_correct_toml_section(self):
         shared = self.root / '.fa-env.toml'
         overlay = self.root / '.fa-env.local.toml'
@@ -126,6 +144,20 @@ echo "loaded=$LOADED"
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(f'loaded={name}', result.stdout)
             self.assertEqual(activate.read_text().count('# >>> lerobot_ros2 ros2 >>>'), 1)
+
+    def test_doctor_ros_imports_use_activation_in_a_subshell(self):
+        hook = self.root / 'bin/activate'
+        hook.parent.mkdir()
+        hook.write_text('export MOCK_ROS_ACTIVE=yes\n')
+        helper = INIT[INIT.index('doctor_ros_python() ('):INIT.index('doctor_modules() {')]
+        result = subprocess.run(['bash', '-euc', helper + """
+LR_ENV_BACKEND=uv
+lr_env_uv_venv_path() { pwd; }
+unset MOCK_ROS_ACTIVE
+doctor_ros_python bash -c 'test "$MOCK_ROS_ACTIVE" = yes'
+test -z "${MOCK_ROS_ACTIVE:-}"
+"""], cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_non_uv_backend_is_rejected_without_installing(self):
         for name in ['setup_train_env', 'setup_infer_env']:

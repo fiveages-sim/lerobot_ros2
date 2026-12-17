@@ -1,17 +1,8 @@
 #!/usr/bin/env bash
 # 历史环境恢复脚本：依赖未登记的 submodules/lerobot 本地目录。
 # 新机器只配编排请用 init.sh all-motion；本脚本不构成可克隆复现的安装方案。
-# 用 uv 建 lerobot_ros2 的运行时环境（精确复制 conda 的可用组合）。
-#
-# 为什么不是 `./init.sh all`
-# ==========================
-# `init.sh all` 会装 PyPI `lerobot==0.5.1` 并强制 `numpy>=2`，而仓库 README
-# 自己也写明：NumPy 2 会破坏系统 cv_bridge → **无法采头相机**。
-# 本脚本装的是 submodule 里的 lerobot 0.3.4（editable）+ numpy 1.26.4，
-# 这个组合实测可同时用于：任务编排、话题采集（含头相机）、LeRobot 导出。
-#
-# 需要的组合（来自 conda 环境 pip freeze 快照）:
-#   numpy 1.26.4  +  cv_bridge OK  +  lerobot 0.3.4(editable)  +  torch 2.7.1+cu128
+# 仅用于恢复旧版 LeRobot 0.3.4 与 NumPy 1.26.4 共用环境。
+# 当前 SDG 用 init.sh 将编排与训练环境分开，详见 README。
 #
 # 用法:
 #   cd ~/lerobot_ros2
@@ -150,8 +141,7 @@ info "3/5 安装其余依赖（精确版本，见 $FROZEN）"
 #      —— 由 isaac_jazzy_ws/install 提供
 #   3) opencv-python-headless
 #      —— 它的 metadata 要求 numpy>=2，与我们要的 1.26.4 冲突；
-#         实际 conda 里 cv2 4.13.0 + numpy 1.26.4 是能跑的（conda build 较旧），
-#         但 uv 严格按 metadata 检查会拒绝。改用系统 ROS 的 cv2。
+#         改用系统 ROS 的 cv2。
 #   另剔除 cmake / evdev（后者需本地编译，只游戏手柄遥操用）
 uv pip install --python "$PY" -r "$FROZEN" || die "依赖安装失败"
 

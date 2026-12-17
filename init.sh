@@ -866,7 +866,7 @@ setup_train_env() {
   lr_env_load_config "$ROOT_DIR"
 
   if [[ "${LR_ENV_BACKEND:-}" != "uv" ]]; then
-    echo ">>> 训练环境目前只支持 uv backend（当前: ${LR_ENV_BACKEND:-conda}）"
+    echo ">>> 训练环境目前只支持 uv backend（当前: ${LR_ENV_BACKEND:-未配置}）"
     echo "    切 backend: ./init.sh set-backend uv"
     return 1
   fi
@@ -1119,6 +1119,17 @@ run_all_full() {
   setup_train_env
 }
 
+# 两项 ROS 导入检查共用编排激活流程，避免从干净终端误报 rclpy 缺失。
+doctor_ros_python() (
+  set +u
+  local interpreter="$1"
+  shift
+  if [[ "$LR_ENV_BACKEND" == uv ]]; then
+    source "$(lr_env_uv_venv_path)/bin/activate" || exit 1
+  fi
+  "$interpreter" "$@"
+)
+
 doctor_modules() {
   local missing=0
   local py=""
@@ -1171,18 +1182,13 @@ doctor_modules() {
     if "$py" -c "import importlib.metadata as m; m.version('robot-action-composer'); m.version('ros2-robot-interface')" >/dev/null 2>&1; then
       _doc_ok "已安装 interface + composer（motion-generation / ros2-stack）"
       # Exercise the same activation and lazy imports as motion-generation.
-      if ! (
-        set +u
-        if [[ "$LR_ENV_BACKEND" == uv ]]; then
-          source "$(lr_env_uv_venv_path)/bin/activate" || exit 1
-        fi
-        "$py" - <<'PYROS'
+      if ! doctor_ros_python "$py" - <<'PYROS'
 import inspect
 from arms_ros2_control_msgs.msg import WbcCurrentState
 print("  WbcCurrentState:", inspect.getfile(WbcCurrentState), flush=True)
 from robot_action_composer.ros_interface_utils import build_ros2_interface_from_robot_cfg
 PYROS
-      ); then
+      then
         _doc_miss "编排接口导入失败。检查上方消息来源和工作空间版本。若缺少 BASE_TRACKING，请用 ./init.sh ros2-workspace 指向配套的已编译工作空间，再重新激活环境。"
       else
         _doc_ok "编排接口及 ROS 消息可导入"
@@ -1200,7 +1206,7 @@ PYROS
     else
       _doc_miss "wuji-sdk → ./init.sh install-grasp （当前参考手型需要；其它手型可忽略）"
     fi
-    if "$py" -c "import rclpy" >/dev/null 2>&1; then
+    if doctor_ros_python "$py" -c "import rclpy" >/dev/null 2>&1; then
       _doc_ok "rclpy"
     else
       _doc_miss "rclpy。source ROS 2，或 ./init.sh ros2-workspace"

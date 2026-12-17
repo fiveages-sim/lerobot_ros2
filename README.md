@@ -43,7 +43,7 @@ git submodule update --init \
 | 系统 | Ubuntu 24.04 |
 | ROS 2 | Jazzy。编排和抓取使用系统里的 `rclpy` |
 | Python | 父环境 3.12。HUG 单独使用 3.10，由脚本创建 |
-| 环境工具 | [uv](https://docs.astral.sh/uv/)（默认）或 Conda |
+| 环境工具 | [uv](https://docs.astral.sh/uv/)（默认，SDG 全流程无需安装 Conda） |
 | 仿真 | 当前 SDG/内部运控链路使用 Isaac Sim 6.2.0 及以上和 FaSim-Isaac；旧示例的 6.0/6.1 记录不代表该链路兼容。只做实机录制可以不装 |
 | 运控 | 已编译的 ROS 2 工作空间。W2 参考目录是 `~/fa_w2_ws`，以你机器上的路径为准 |
 | 导航 | `ros-jazzy-navigation2`、`ros-jazzy-nav2-bringup`，并与 `ros-jazzy-behaviortree-cpp` 版本对齐 |
@@ -67,6 +67,8 @@ cd lerobot_ros2
 source .venv/bin/activate
 ./init.sh doctor
 ```
+
+旧机器如果配置过 Conda，先执行 `./init.sh set-backend uv`，并检查终端是否设置了 `LR_ENV_BACKEND` 覆盖。`ros2-workspace` 询问是否同时为两个后端写入挂钩时，使用默认的 `N` 即可。
 
 `ros2-workspace` 会询问运控工作空间路径。填写本机真实目录，例如 `~/fa_w2_ws`。直接回车会写成默认的 `~/ros2_ws`。
 
@@ -141,7 +143,7 @@ uv pip install -e submodules/robot_action_composer --no-deps
 
 | 配置 | 含义 |
 |------|------|
-| `backend` | `uv` 或 `conda` |
+| `backend` | 默认 `uv`。`conda` 仅用于兼容旧环境，SDG 训练与推理环境初始化只支持 `uv` |
 | `[conda].name` | Conda 环境名，默认 `lerobot-ros2` |
 | `[uv].venv` | 虚拟环境路径，默认 `.venv` |
 | `[uv].train_venv` | 训练、导出和推理环境，默认 `.venv-train`，须与编排环境分开 |

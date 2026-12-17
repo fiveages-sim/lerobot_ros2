@@ -129,5 +129,4 @@ export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
 export ZENOH_SESSION_CONFIG_URI=/home/fiveages/fa_w2_ws/zenoh/DEFAULT_RMW_ZENOH_SESSION_CONFIG.json5
 ```
 
-Python 需要带 `rclpy`（默认用 `/home/fiveages/miniconda3/envs/lerobot-ros2/bin/python`，
-可用 `EE_TRAJ_PYTHON` 覆盖）。`inspect` / `slice` 不需要 ROS。
+`ee_traj.sh` 默认用仓库根目录的 `.venv/bin/python`，可用 `EE_TRAJ_PYTHON` 覆盖。所选解释器不可执行时回退到 PATH 中的 `python3`。脚本会检查 `rclpy`，直接运行 `ee_traj.py` 的 `inspect` / `slice` 不需要 ROS。

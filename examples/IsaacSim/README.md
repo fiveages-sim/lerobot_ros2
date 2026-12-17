@@ -19,21 +19,18 @@
 ./init.sh all-motion
 ```
 
-可选灵巧手抓取：`./init.sh all-grasp`。录制 / 策略推理才需要：
+可选灵巧手抓取使用 `./init.sh all-grasp`。初始化步骤见 [从零配置](../../docs/SETUP.md)。检查依赖可运行 `./init.sh doctor`。
+
+### 1.3 SDG 导出、训练与在线推理
+
+在仓库根目录使用 uv。编排保留在 `.venv`，LeRobot 和推理接口安装在独立的 `.venv-train` 中，避免 NumPy 版本与 ROS 的 `cv_bridge` 冲突。
 
 ```bash
-./init.sh install-plugins
+./init.sh setup-train-env
+./init.sh setup-infer-env  # 仅在线推理需要
 ```
 
-从零说明见仓库根 [`docs/SETUP.md`](../../docs/SETUP.md)。缺模块时 `./init.sh doctor`。
-
-### 1.3 推理运行时库配置（可选）
-
-用于避免推理阶段的 `libtiff/libjpeg` 运行时冲突：
-
-```bash
-./init.sh conda-runtime
-```
+直接向当前环境安装录制插件的 `./init.sh install-plugins` 会升级 NumPy，SDG 编排环境请跳过这一步。
 
 ## 2. 配置 Isaac Sim 的 ROS2 能力
 

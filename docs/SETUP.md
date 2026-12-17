@@ -9,7 +9,7 @@
 
 参考实现是 **FiveAges W2 + Wuji Hand2**：`examples/IsaacSim/robots/FiveAges_W2/`。换机器人时复制 `grasp_generation.yaml` / `robot.yaml`，改相机、坐标系和 `hand_profile`。没有这份抓取配置的机器人，仍然可以只用任务编排。
 
-前置：Ubuntu 上的 ROS 2（本仓在 Jazzy 上用过）、Python 3.12、[uv](https://docs.astral.sh/uv/) 或 Conda。Isaac Sim、USD、运控工作空间不在本仓库里，见 [`examples/IsaacSim/README.md`](../examples/IsaacSim/README.md)。
+前置：Ubuntu 上的 ROS 2（本仓在 Jazzy 上用过）、Python 3.12、[uv](https://docs.astral.sh/uv/)。Isaac Sim、USD、运控工作空间不在本仓库里，见 [`examples/IsaacSim/README.md`](../examples/IsaacSim/README.md)。
 
 ## 1. 只要任务编排
 
@@ -18,7 +18,7 @@ git clone git@github.com:fiveages-sim/lerobot_ros2.git
 cd lerobot_ros2
 ./init.sh all-motion
 ./init.sh ros2-workspace          # 把 ROS 2 工作空间写进激活脚本
-source .venv/bin/activate         # backend=conda 时改为 conda activate
+source .venv/bin/activate
 ```
 
 `all-motion` 只检出 `ros2_robot_interface` 和 `robot_action_composer`，并装进父仓环境。不会下载 HUG，也不会装 `wuji-sdk`。

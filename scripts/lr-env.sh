@@ -62,9 +62,6 @@ lr_env_ensure_config_file() {
 
 backend = "uv"
 
-[conda]
-name = "lerobot-ros2"
-
 [uv]
 venv = ".venv"
 

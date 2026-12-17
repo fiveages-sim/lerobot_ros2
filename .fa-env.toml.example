@@ -5,9 +5,6 @@
 
 backend = "uv"
 
-[conda]
-name = "lerobot-ros2"
-
 [uv]
 # 编排环境：numpy 1.x。SDG live 采集运行在 Isaac 内；导出另需可用的 LeRobot 环境。
 # 不含 ROS（rclpy/cv_bridge/cv2）——那些来自 source /opt/ros/jazzy。
