@@ -99,7 +99,7 @@ Viser 操作、特权选物、`click_prim`、close 执行器 B0–B5，见 [`sub
 ## 4. 常见坑（配置阶段）
 
 - 系统 `pip` 在 Ubuntu 上会报 `externally-managed-environment`。用 `./init.sh`，或父仓环境里的 `uv pip`，本地包加 `--no-deps`（`rclpy` 来自 ROS，不是 PyPI）。
-- `./init.sh all` / `install-lerobot` 会把 NumPy 升到 2.x。只做抓取和编排时用 `all-motion` 或 `all-grasp`，不要为了录制去污染这套环境。
+- `./init.sh all` 为 uv 分别创建编排和训练环境。在线推理还需 `./init.sh setup-infer-env`。旧命令 `install-lerobot` 会升级当前环境的 NumPy，请勿在编排环境中执行。
 - 激活脚本会 source `.fa-env.toml` 里的 ROS 2 工作空间。没配过就 `./init.sh ros2-workspace`。
 - 缺模块时 CLI 会打印缺什么、用哪条 `init.sh` 补。这不改变抓取或编排的执行逻辑；补齐后按原来的命令再跑。
 

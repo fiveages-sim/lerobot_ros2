@@ -14,6 +14,7 @@ LeRobot 与 ROS 2 的集成仓库。可以用 ROS 2 话题连接机器人，做�
 | `submodules/robot_action_composer` | 任务编排。提供 `ros2-stack`、`motion-generation`，以及可选的 `grasp-generation` |
 | `lerobot_robot_ros2` | LeRobot 的机器人插件，调用上面的接口包 |
 | `lerobot_camera_ros2` | LeRobot 的相机插件 |
+| `submodules/roboapi-fasim` | 可选的 FaSim API，按需检出后用 `install-checked` 安装 |
 | `submodules/hug` | 可选。由头相机 RGB-D 生成人手姿态。独立 Python 3.10 环境 |
 | `submodules/wuji-retargeting` | 可选。开源重定向参考仓库。运行时安装的是 PyPI 上的 `wuji-sdk`，不要递归克隆它里面的仿真子模块 |
 | `submodules/internnav_w2` | W2 DualVLN 部署脚本，见 [docs/INTERNAV_W2_SUBMODULE.md](docs/INTERNAV_W2_SUBMODULE.md) |
@@ -82,7 +83,14 @@ source .venv/bin/activate
 submodules/hug/assets/mano_models/models/MANO_RIGHT.pkl
 ```
 
-录制或策略推理需要 LeRobot 与插件。SDG 使用独立环境：`./init.sh setup-train-env` 创建训练／导出环境，`./init.sh setup-infer-env` 补齐推理接口。不要在纯编排环境执行 `install-lerobot`，它会升级 NumPy。
+使用 SDG 时，Isaac 内采集只需要编排环境。导出数据、训练或在线推理时，在仓库根目录按需继续执行以下命令。
+
+```bash
+./init.sh setup-train-env   # 导出和训练，使用独立的 .venv-train
+./init.sh setup-infer-env   # 在线推理才需要，复用上一步的环境
+```
+
+这两步仅支持 uv。`./init.sh all` 包含编排和训练环境，推理接口仍需单独安装。`install-lerobot` 会升级当前环境的 NumPy，请勿在编排环境执行。详见[训练与推理](docs/TRAINING_AND_INFERENCE.md)。
 
 `./init.sh` 的交互菜单支持方向键选择；非交互脚本使用命令名，不依赖菜单编号：
 
@@ -127,13 +135,14 @@ uv pip install -e submodules/robot_action_composer --no-deps
 
 ### 环境文件
 
-复制 [`.fa-env.toml.example`](.fa-env.toml.example) 为 `.fa-env.toml`（不提交）。个人覆盖用 `.fa-env.local.toml`。
+首次运行脚本会从 [`.fa-env.toml.example`](.fa-env.toml.example) 创建 `.fa-env.toml`。个人覆盖写在 `.fa-env.local.toml`，只覆盖已填写的项。若本地覆盖文件存在，`set-backend` 和 `ros2-workspace` 会写入该文件。两份本机配置都不提交。
 
 | 配置 | 含义 |
 |------|------|
 | `backend` | `uv` 或 `conda` |
 | `[conda].name` | Conda 环境名，默认 `lerobot-ros2` |
 | `[uv].venv` | 虚拟环境路径，默认 `.venv` |
+| `[uv].train_venv` | 训练、导出和推理环境，默认 `.venv-train`，须与编排环境分开 |
 | `[lerobot].version` | PyPI 上的 lerobot 版本，默认 `0.5.1` |
 | `[ros2].workspace` | 激活环境时自动 source 的运控工作空间 |
 
@@ -147,19 +156,22 @@ which motion-generation
 
 ## 使用
 
-每次新开终端，在仓库根目录 `source .venv/bin/activate`。仿真用 FaSim-Isaac 的 `./run.sh` 打开，并让 Isaac 和终端使用同一套 `ROS_DOMAIN_ID` 与 `RMW_IMPLEMENTATION`。
+使用默认 uv 配置做任务编排时，在仓库根目录执行 `source .venv/bin/activate`。仿真用 FaSim-Isaac 的 `./run.sh` 打开，并让 Isaac 和终端使用同一套 `ROS_DOMAIN_ID` 与 `RMW_IMPLEMENTATION`。
 
 ### 任务编排
 
-先确认控制器由谁启动。**Isaac 内置运控**：在 FaSim 中打开配置好的场景，选择 `ROS=fiveages`，Play 后确认控制器 active。然后在已激活编排环境的终端运行：
+先确定任务目录和运控启动方式。仓库内的示例使用 `examples/IsaacSim`。项目任务使用 FaSim 资产中的工作区，例如 G1D 试管任务位于 `Sinopec/2026-10 Test Tube Picking/motion/G1D`，任务名为 `pick_tube_full`。
+
+**Isaac 内置运控**。SDG 场景先切到 PhysX，再打开场景，确认 `ROS=fiveages`，点击 Play 并确认控制器 active。在已激活编排环境的终端运行以下示例。
 
 ```bash
-motion-generation --workspace "$PWD/examples/IsaacSim" \
-  --robot <robot_key> --task-key <task_key> --scene <scene_key> \
+WORKSPACE="$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D"
+motion-generation --workspace "$WORKSPACE" \
+  --robot unitree_g1d --task-key pick_tube_full --scene default \
   --no-reset --no-ensure-ros2-stack
 ```
 
-将占位符替换为配置中的 key。此路径的机器人配置应关闭外部 motion 栈自动启动。`--no-reset` 保留正在运行的场景与随机化结果。
+切换任务时同步调整工作区、机器人、任务和场景名。此路径的机器人配置应关闭外部 motion 栈自动启动。`--no-reset` 保留正在运行的场景与随机化结果。
 
 **外部运控**：只有场景明确使用 topic-based 硬件桥、且没有内部 controller manager 时，才先执行 `ros2-stack launch --robot <robot_key>`，再运行编排。下面的 W2/Wuji 例子属于该路径。
 

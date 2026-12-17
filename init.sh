@@ -54,15 +54,15 @@ print_usage() {
   echo "  doctor             检查各模块是否就绪，并给出补齐命令（不安装）"
   echo "  all-motion         编排：core 子模块 + 环境 + install（不含灵巧手）"
   echo "  all-grasp          all-motion + dex 子模块 + install-grasp + hug-env"
-  echo "  all                all-motion + setup-train-env（仍不含 HUG）"
+  echo "  all                all-motion + setup-train-env（仅 uv，不含 HUG 和推理接口）"
   echo
   echo "配置:"
-  echo "  set-backend        修改 .fa-env.toml 中 backend (conda/uv)"
+  echo "  set-backend        设置 backend (conda/uv)，优先写入已有的个人覆盖文件"
   echo "  install-uv         安装 uv 包管理器（https://astral.sh/uv/）"
   echo "  install-miniconda  安装 Miniconda 到 ~/miniconda3 并关闭 base 自动激活"
   echo "  pypi-mirror        配置 pip 使用 NJU PyPI 镜像"
   echo "  uv-mirror          配置 uv 使用清华 PyPI 镜像（backend=uv 时生效）"
-  echo "  ros2-workspace     写入 .fa-env.toml；按 backend 写 activate 挂钩；--all 则 conda+uv 都写"
+  echo "  ros2-workspace     配置工作空间，按 backend 写 activate 挂钩，--all 同时配置 conda 和 uv"
   echo "  conda-runtime      写入 conda 运行时库挂钩（LD_LIBRARY_PATH/LD_PRELOAD）"
   echo
   echo "配置见 .fa-env.toml；个人覆盖: .fa-env.local.toml；临时: LR_ENV_BACKEND=uv"
@@ -535,10 +535,10 @@ create_uv_env() {
   fi
 
   lr_env_create_uv_venv "$selected_python_version" "$venv_path"
-  echo ">>> uv 虚拟环境创建完成: $venv_path（--system-site-packages）"
+  echo ">>> uv 虚拟环境创建完成: $venv_path（隔离系统 Python 包）"
   if [[ -n "${LR_ENV_ROS2_WORKSPACE:-}" ]]; then
     lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE"
-    echo ">>> 已根据 .fa-env.toml 为 venv 写入 ROS2 activate 挂钩。"
+    echo ">>> 已根据工作空间配置为 venv 写入 ROS2 activate 挂钩。"
   else
     echo ">>> 提示: 执行 ./init.sh ros2-workspace 后，source .venv/bin/activate 会自动 source ROS2，并注册 ros2-stack 补全。"
   fi
@@ -875,6 +875,7 @@ setup_train_env() {
   local venv_path
   venv_path="$(lr_env_uv_train_venv_path)"
 
+  check_sdg_venv_paths || return 1
   echo ">>> 创建训练环境: $venv_path（numpy 2 + PyPI lerobot）"
   echo "    注意：此环境使用 NumPy 2；推理相机走 ROS2Camera 的无 cv_bridge 转换路径"
   if [[ ! -x "$venv_path/bin/python" ]]; then
@@ -891,18 +892,24 @@ setup_train_env() {
   uv pip install --python "$py" "lerobot==${LR_ENV_LEROBOT_VERSION}" || return 1
 
   echo ">>> 验证"
-  env -u PYTHONPATH "$py" - <<'PYEOF'
-import numpy, torch
+  env -u PYTHONPATH "$py" - <<'PYEOF' || return 1
+import numpy, torch, lerobot
 print(f"  numpy {numpy.__version__}  torch {torch.__version__}  cuda={torch.cuda.is_available()}")
-try:
-    import lerobot
-    print(f"  lerobot {lerobot.__file__}")
-except ImportError:
-    print("  lerobot MISSING")
+print(f"  lerobot {lerobot.__file__}")
 PYEOF
 
   echo ">>> 完成。训练时: source $(lr_env_expand_path "$venv_path")/bin/activate"
   echo "    日常编排仍用: source $(lr_env_uv_venv_path)/bin/activate"
+}
+
+check_sdg_venv_paths() {
+  local motion train
+  motion="$(realpath -m -- "$(lr_env_uv_venv_path)")" || return 1
+  train="$(realpath -m -- "$(lr_env_uv_train_venv_path)")" || return 1
+  if [[ "$motion" == "$train" ]]; then
+    echo ">>> [uv] venv 和 train_venv 不能指向同一目录" >&2
+    return 1
+  fi
 }
 
 # Reuse the training environment without changing the motion environment's NumPy ABI.
@@ -912,6 +919,7 @@ setup_infer_env() {
     echo ">>> setup-infer-env 目前只支持 uv backend"
     return 1
   fi
+  check_sdg_venv_paths || return 1
   local py="$(lr_env_uv_train_venv_path)/bin/python"
   if [[ ! -x "$py" ]]; then
     echo ">>> 先执行 ./init.sh setup-train-env"
@@ -962,7 +970,7 @@ configure_ros2_workspace_source() {
   ws_input="${ws_input:-~/ros2_ws}"
   ws_stored="$ws_input"
   lr_env_set_ros2_workspace "$ws_stored"
-  echo ">>> 已写入 .fa-env.toml [ros2].workspace = $ws_stored"
+  echo ">>> 已配置 [ros2].workspace = $ws_stored"
 
   if [[ "$apply_all" -eq 0 ]]; then
     read -r -p "是否为 conda 与 uv 都写入 activate 挂钩？[y/N]: " hook_choice
@@ -1098,6 +1106,12 @@ run_all_grasp() {
 
 run_all_full() {
   local python_version="${1:-}"
+  lr_env_load_config "$ROOT_DIR"
+  if [[ "$LR_ENV_BACKEND" != uv ]]; then
+    echo ">>> all 包含独立训练环境，仅支持 uv。Conda 编排请用 all-motion。"
+    return 1
+  fi
+  check_sdg_venv_paths || return 1
   run_all_motion "$python_version"
   # 不再往主环境装 PyPI lerobot（会把 numpy 升到 2，破坏 cv_bridge）。
   # 改为创建独立的训练环境。

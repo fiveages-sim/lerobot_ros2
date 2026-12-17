@@ -209,12 +209,7 @@ lr_env_load_config() {
   LR_ENV_LEROBOT_VERSION="$LR_ENV_DEFAULT_LEROBOT_VERSION"
 
   lr_env_ensure_config_file
-  # **两层配置**：先读共享的 .fa-env.toml，再用 .fa-env.local.toml 覆盖。
-  #
-  # 曾经的 bug：只读 lr_env_primary_config_file()（返回 local 优先），
-  # 而 local 文件通常只有个人覆盖项（如 [ros2] workspace），不含 [lerobot]，
-  # 于是 .fa-env.toml 里的 version=0.5.1 被完全忽略，回落到默认 0.3.4
-  # （实测装训练环境时 `lerobot==0.3.4` 解析失败才暴露）。
+  # 先加载共享配置，再逐项应用本地覆盖。
   local cfgs=()
   [[ -f "$root/.fa-env.toml" ]] && cfgs+=("$root/.fa-env.toml")
   [[ -f "$root/.fa-env.local.toml" ]] && cfgs+=("$root/.fa-env.local.toml")
@@ -263,55 +258,39 @@ lr_env_set_toml_value() {
   local key="$3"
   local value="$4"
   local tmp
-  local in_target=0
-  local replaced=0
-  local line current_section=""
-
+  local in_target=0 found=0 replaced=0 line
   lr_env_ensure_config_file
   [[ -f "$file" ]] || return 1
-
+  tmp="$(mktemp "$file.XXXXXX")" || return 1
   if [[ -z "$section" ]]; then
     in_target=1
+    found=1
   fi
-
-  tmp="$(mktemp)"
   while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ ^\[([^]]+)\]$ ]]; then
-      current_section="${BASH_REMATCH[1]}"
-      if [[ -z "$section" ]]; then
-        in_target=0
-      else
-        [[ "$current_section" == "$section" ]] && in_target=1 || in_target=0
+    if [[ "$line" =~ ^[[:space:]]*\[([^]]+)\] ]]; then
+      if (( in_target && !replaced )); then
+        printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+        replaced=1
       fi
-      printf '%s\n' "$line" >>"$tmp"
-      continue
+      in_target=0
+      if [[ "${BASH_REMATCH[1]}" == "$section" ]]; then
+        in_target=1
+        found=1
+      fi
     fi
-
-    if [[ "$in_target" -eq 1 && "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
+    if [[ "$in_target" == 1 && "$line" =~ ^[[:space:]]*${key}[[:space:]]*= ]]; then
       printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
       replaced=1
-      continue
-    fi
-
-    printf '%s\n' "$line" >>"$tmp"
-  done <"$file"
-
-  if [[ "$replaced" -eq 0 ]]; then
-    if [[ -n "$section" ]]; then
-      if ! grep -q "^\[${section}\]" "$file"; then
-        printf '\n[%s]\n' "$section" >>"$tmp"
-      fi
-      printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
     else
-      sed -i "1i${key} = \"${value}\"" "$file" 2>/dev/null || {
-        printf '%s = "%s"\n' "$key" "$value" | cat - "$file" >"$tmp"
-        mv "$tmp" "$file"
-        return 0
-      }
-      return 0
+      printf '%s\n' "$line" >>"$tmp"
     fi
+  done <"$file"
+  if (( !found )); then
+    printf '\n[%s]\n' "$section" >>"$tmp"
   fi
-
+  if (( !replaced )); then
+    printf '%s = "%s"\n' "$key" "$value" >>"$tmp"
+  fi
   mv "$tmp" "$file"
 }
 
@@ -326,12 +305,8 @@ lr_env_set_backend() {
       ;;
   esac
   lr_env_ensure_config_file
-  cfg="$(lr_env_root_dir)/.fa-env.toml"
-  if grep -qE '^[[:space:]]*backend[[:space:]]*=' "$cfg"; then
-    sed -i -E "s/^[[:space:]]*backend[[:space:]]*=.*/backend = \"${new_backend}\"/" "$cfg"
-  else
-    lr_env_set_toml_value "$cfg" "" "backend" "$new_backend"
-  fi
+  cfg="$(lr_env_primary_config_file)"
+  lr_env_set_toml_value "$cfg" "" "backend" "$new_backend"
   LR_ENV_BACKEND="$new_backend"
   echo ">>> 已设置 backend=$new_backend（$cfg）"
 }
@@ -340,7 +315,7 @@ lr_env_set_ros2_workspace() {
   local ws_path="$1"
   local cfg
   lr_env_ensure_config_file
-  cfg="$(lr_env_root_dir)/.fa-env.toml"
+  cfg="$(lr_env_primary_config_file)"
   lr_env_set_toml_value "$cfg" "ros2" "workspace" "$ws_path"
   LR_ENV_ROS2_WORKSPACE="$ws_path"
 }

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tomllib
 import unittest
 
 INIT = (Path(__file__).resolve().parents[1] / 'init.sh').read_text()
@@ -64,6 +65,41 @@ uv() { printf 'UV'; printf ' <%s>' "$@"; printf '\\n'; }
         result = self.run_function('setup_infer_env')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('UV <', result.stdout)
+
+    def test_symlinked_motion_env_cannot_be_used_for_training_or_inference(self):
+        (self.root / 'motion env').symlink_to(self.py.parents[1], target_is_directory=True)
+        for name in ['setup_train_env', 'setup_infer_env']:
+            result = self.run_function(name)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn('UV <', result.stdout)
+
+    def test_training_import_failure_is_not_reported_as_success(self):
+        self.py.write_text('#!/bin/sh\nexit 1\n')
+        result = self.run_function('setup_train_env')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('>>> 完成', result.stdout)
+
+    def test_cli_updates_effective_layer_and_correct_toml_section(self):
+        shared = self.root / '.fa-env.toml'
+        overlay = self.root / '.fa-env.local.toml'
+        shared.write_text('backend = "conda"\n[lerobot]\nversion = "0.5.1"\n')
+        original = shared.read_bytes()
+        overlay.write_text('[ros2]\n# workspace omitted\n[uv]\nvenv = "local"\n')
+        helper = Path(__file__).resolve().parents[1] / 'scripts/lr-env.sh'
+        result = subprocess.run(['bash', '-euc', """
+source "$1"
+LR_ENV_ROOT_DIR="$2"
+lr_env_set_backend uv
+lr_env_set_ros2_workspace "/tmp/test ws"
+lr_env_load_config "$2"
+echo "$LR_ENV_BACKEND $LR_ENV_ROS2_WORKSPACE $LR_ENV_LEROBOT_VERSION"
+""", '_', str(helper), str(self.root)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('uv /tmp/test ws 0.5.1', result.stdout)
+        self.assertEqual(shared.read_bytes(), original)
+        self.assertEqual(tomllib.loads(overlay.read_text()),
+                         {'backend': 'uv', 'ros2': {'workspace': '/tmp/test ws'},
+                          'uv': {'venv': 'local'}})
 
     def test_non_uv_backend_is_rejected_without_installing(self):
         for name in ['setup_train_env', 'setup_infer_env']:
