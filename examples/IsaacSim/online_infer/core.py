@@ -896,7 +896,7 @@ def _binarize_gripper(value: float, threshold: float = 0.5) -> float:
     运控的 ``target_command`` 只认 0/1，所以这里必须二值化 —— 否则
     ``_to_target_command`` 会把中间值按 0.5 阈值再判一次，行为一致但不可控。
 
-    **不要**把这里当成位置下发：0/1 走的是 ``closed_position_`` / 
+    **不要**把这里当成位置下发：0/1 走的是 ``closed_position_`` /
     ``open_position_``，闭合幅度由 AdaptiveGripperController 决定（回限位
     压出夹持力），不是策略给的数值。
     """
