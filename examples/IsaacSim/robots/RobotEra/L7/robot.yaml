@@ -1,0 +1,30 @@
+key: robotera_l7
+label: RobotEra L7
+
+base_link_entity_path: /World/L7/L7_Upper/base
+post_reset_wait: 3.0
+gripper_action_wait: 1.5
+# OCS2 fixed_base_tcp.info 跟踪的末端帧为 {arm}_hand_hand_ee_link。
+# 如后续在 Xhand1 上单独定义夹取中心 TF，可补充 ee_target_frame 或 ee_tip 链。
+ee_command_frame: "{arm}_hand_hand_ee_link"
+
+ros2_interface:
+  preset: auto
+
+# ROS=fiveages 时，Play 会在进程内拉起 ROS2ControlLaunch（robotera_l7 / full_body）。
+# required: false 防止 motion-generation --ensure-ros2-stack 重复拉起第二套控制器。
+ros2_stack:
+  defaults:
+    args:
+      robot: robotera_l7
+      hardware: isaac
+  motion:
+    required: false
+    preset: ocs2-fullbody
+    headless: true
+    args:
+      use_profile_eef: "false"
+  navigation:
+    required: false
+    profile: default
+    headless: true
