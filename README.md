@@ -70,6 +70,8 @@ source .venv/bin/activate
 
 `ros2-workspace` 会询问运控工作空间路径。填写本机真实目录，例如 `~/fa_w2_ws`。直接回车会写成默认的 `~/ros2_ws`。
 
+已有 `.venv` 的机器更新后，执行 `./init.sh env` 会复用环境并刷新已配置的工作空间。重新激活后执行 `./init.sh doctor`，检查 `WbcCurrentState` 的来源和编排接口导入结果。若提示缺少 `BASE_TRACKING`，先确认 `ros2-workspace` 指向与当前接口配套的已编译工作空间，避免加载旧版系统消息。
+
 还要灵巧手时，在仓库根目录继续：
 
 ```bash

@@ -101,6 +101,32 @@ echo "$LR_ENV_BACKEND $LR_ENV_ROS2_WORKSPACE $LR_ENV_LEROBOT_VERSION"
                          {'backend': 'uv', 'ros2': {'workspace': '/tmp/test ws'},
                           'uv': {'venv': 'local'}})
 
+    def test_existing_motion_env_refreshes_workspace_hook(self):
+        helper = Path(__file__).resolve().parents[1] / 'scripts/lr-env.sh'
+        activate = self.root / 'motion env/bin/activate'
+        activate.parent.mkdir(parents=True)
+        activate.write_text('export VIRTUAL_ENV="$ROOT_DIR/motion env"\n')
+        for name in ('first', 'second'):
+            ws = self.root / name / 'install'
+            ws.mkdir(parents=True)
+            (ws / 'setup.bash').write_text(f'export LOADED={name}\n')
+            (self.root / '.fa-env.toml').write_text(
+                f'backend = "uv"\n[uv]\nvenv = "motion env"\n[ros2]\nworkspace = "{name}"\n')
+            result = subprocess.run(['bash', '-euc', """
+ROOT_DIR="$2"
+source "$1"
+resolve_python_version() { echo 3.12; }
+uv() { exit 99; }
+""" + INIT[INIT.index('create_uv_env() {'):INIT.index('create_env_for_configured_backend() {')] +
+                """
+create_uv_env
+source "$ROOT_DIR/motion env/bin/activate"
+echo "loaded=$LOADED"
+""", '_', str(helper), str(self.root)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn(f'loaded={name}', result.stdout)
+            self.assertEqual(activate.read_text().count('# >>> lerobot_ros2 ros2 >>>'), 1)
+
     def test_non_uv_backend_is_rejected_without_installing(self):
         for name in ['setup_train_env', 'setup_infer_env']:
             result = self.run_function(name, 'conda')

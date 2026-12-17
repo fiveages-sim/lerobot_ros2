@@ -509,7 +509,7 @@ lr_env_write_uv_ros2_hook() {
   cat >"$hook_script" <<EOF
 #!/usr/bin/env bash
 # 由 ./init.sh ros2-workspace 生成，source .venv/bin/activate 时自动执行
-_LR_ROS2_WS="${ws_path}"
+_LR_ROS2_WS=$(printf %q "$ws_path")
 if [[ -f "\${_LR_ROS2_WS}/install/setup.bash" ]]; then
     set +u
     # shellcheck disable=SC1091
@@ -536,8 +536,10 @@ EOF
     mv "${activate_file}.tmp" "$activate_file"
   fi
 
+  if [[ -n "$(tail -c 1 "$activate_file")" ]]; then
+    printf '\n' >>"$activate_file"
+  fi
   cat >>"$activate_file" <<EOF
-
 $marker_begin
 if [[ -n "\${VIRTUAL_ENV:-}" && -f "\${VIRTUAL_ENV}/bin/lr_ros2_workspace.sh" ]]; then
     # shellcheck disable=SC1091

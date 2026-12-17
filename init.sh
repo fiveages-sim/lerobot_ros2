@@ -530,12 +530,11 @@ create_uv_env() {
   fi
 
   if [[ -f "${venv_path}/bin/activate" ]]; then
-    echo "虚拟环境已存在: $venv_path，跳过创建。"
-    return 0
+    echo "虚拟环境已存在: $venv_path，复用并刷新已配置的 ROS 2 工作空间。"
+  else
+    lr_env_create_uv_venv "$selected_python_version" "$venv_path" || return 1
+    echo ">>> uv 虚拟环境创建完成: $venv_path（隔离系统 Python 包）"
   fi
-
-  lr_env_create_uv_venv "$selected_python_version" "$venv_path"
-  echo ">>> uv 虚拟环境创建完成: $venv_path（隔离系统 Python 包）"
   if [[ -n "${LR_ENV_ROS2_WORKSPACE:-}" ]]; then
     lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE"
     echo ">>> 已根据工作空间配置为 venv 写入 ROS2 activate 挂钩。"
@@ -1171,8 +1170,22 @@ doctor_modules() {
   if [[ -n "$py" ]]; then
     if "$py" -c "import importlib.metadata as m; m.version('robot-action-composer'); m.version('ros2-robot-interface')" >/dev/null 2>&1; then
       _doc_ok "已安装 interface + composer（motion-generation / ros2-stack）"
-      if ! "$py" -c "import ros2_robot_interface, robot_action_composer" >/dev/null 2>&1; then
-        _doc_miss "包已安装，但当前解释器导入失败。常见原因是没 source 到含自定义消息的 ROS 工作空间（例如 arms_ros2_control_msgs）。处理: ./init.sh ros2-workspace，或先 source 该工作空间再开终端"
+      # Exercise the same activation and lazy imports as motion-generation.
+      if ! (
+        set +u
+        if [[ "$LR_ENV_BACKEND" == uv ]]; then
+          source "$(lr_env_uv_venv_path)/bin/activate" || exit 1
+        fi
+        "$py" - <<'PYROS'
+import inspect
+from arms_ros2_control_msgs.msg import WbcCurrentState
+print("  WbcCurrentState:", inspect.getfile(WbcCurrentState), flush=True)
+from robot_action_composer.ros_interface_utils import build_ros2_interface_from_robot_cfg
+PYROS
+      ); then
+        _doc_miss "编排接口导入失败。检查上方消息来源和工作空间版本。若缺少 BASE_TRACKING，请用 ./init.sh ros2-workspace 指向配套的已编译工作空间，再重新激活环境。"
+      else
+        _doc_ok "编排接口及 ROS 消息可导入"
       fi
     else
       _doc_miss "interface 或 composer 未装进当前环境 → ./init.sh install"
