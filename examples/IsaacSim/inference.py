@@ -42,8 +42,33 @@ def _parse_launcher_args() -> tuple[argparse.Namespace, list[str]]:
         default=None,
         help="Shared robot profile root (default: <workspace>/robots or the scene robot.yaml robots_root)",
     )
-    return parser.parse_known_args()
-
+    parser.add_argument(
+        "--object-prim",
+        dest="object_prim",
+        type=str,
+        default="",
+        help="（已废弃，保留兼容）推理脚本不再复位仿真 —— 开关/复位场景由人负责。"
+             "给了也只打印，不触发任何仿真写操作。",
+    )
+    parser.add_argument(
+        "--no-reset",
+        dest="no_reset",
+        action="store_true",
+        help="（已废弃，保留兼容）推理脚本现在**始终**不复位仿真，此开关无作用。",
+    )
+    parser.add_argument(
+        "--n-action-steps",
+        dest="n_action_steps",
+        type=int,
+        default=100,
+        help="一次预测后执行的动作步数，覆盖 checkpoint 配置；0 表示使用原值。"
+             "应结合 chunk_size、反馈周期和训练数据验证。G1D 试管基准使用 100。",
+    )
+    launcher_args, core_args = parser.parse_known_args()
+    # 透传给 core.py（它自己也要 parse，所以必须显式追加）
+    if launcher_args.n_action_steps is not None:
+        core_args += ["--n-action-steps", str(launcher_args.n_action_steps)]
+    return launcher_args, core_args
 
 def _iter_queue_blocks(blocks: list[Any]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -62,12 +87,35 @@ def _iter_queue_blocks(blocks: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
-def _resolve_inference_object_prim_path(task_cfg: dict[str, Any]) -> str:
+def _resolve_inference_object_prim_path(
+    task_cfg: dict[str, Any],
+    override: str = "",
+) -> str:
+    """确定推理时要复位的物体 prim。
+
+    优先级：
+      1. ``--object-prim`` 命令行显式给定（**推荐**，与编排 YAML 完全解耦）
+      2. 任务 YAML 里 ``skill_defaults.single_arm.pick.params.object_prim_path``
+         （或 ``move_to_object``；scene_presets 可覆盖）
+
+    为什么要支持 1：推理只需要「复位哪个物体」这一条信息，而任务 YAML 的
+    ``task_queue`` 是给**编排执行**用的（20+ 步技能序列），推理一步也不执行。
+    为了拿一个 prim 路径而要求任务里必须有完整编排队列，是概念上的耦合 ——
+    用 ``--object-prim`` 就能把两者解耦。
+    """
+    if str(override or "").strip():
+        return str(override).strip()
+
     from robot_action_composer.task_runtime.merge import merge_task_queue_skill_params  # pyright: ignore[reportMissingImports]
 
     task_queue = task_cfg.get("task_queue")
     if not isinstance(task_queue, list) or not task_queue:
-        raise ValueError("Inference task requires a non-empty task_queue.")
+        raise ValueError(
+            "推理任务缺少 object_prim_path。两种解决办法：\n"
+            "  1) 直接给 --object-prim <prim路径>（推荐，不需要编排 YAML）\n"
+            "  2) 在任务 YAML 的 skill_defaults.single_arm.pick.params 里写 "
+            "object_prim_path"
+        )
     skill_defaults = dict(task_cfg.get("skill_defaults") or {})
     scene_presets = dict(task_cfg.get("scene_presets") or {})
     default_scene = task_cfg.get("default_scene")
@@ -163,7 +211,11 @@ def main() -> None:
         task_cfg.get("runtime_defaults", {}),
         context=f"task[{task_key}].runtime_defaults",
     )
-    object_prim_path = _resolve_inference_object_prim_path(task_cfg)
+    # 推理脚本**不再复位仿真**（开关/复位由人负责），所以不需要物体 prim 来等稳定。
+    # 仍然解析它只为打印/兼容旧命令行参数。
+    object_prim_path = str(launcher_args.object_prim or "").strip()
+    if object_prim_path:
+        print(f"[info] --object-prim={object_prim_path}（仅记录，不再触发复位）")
 
     core_script = isaac_dir / "online_infer" / "core.py"
     core_module = _load_module("isaac_inference_core", core_script)
@@ -188,7 +240,10 @@ def main() -> None:
     core_module.MOTION_CFG = motion_cfg
     core_module.LEROBOT_CFG = lerobot_cfg
     core_module.ROBOT_CFG = motion_cfg
-    core_module.PICK_PLACE_FLOW_OVERRIDES = {"object_prim_path": object_prim_path}
+    core_module.PICK_PLACE_FLOW_OVERRIDES = {
+        "object_prim_path": object_prim_path,
+        "no_reset": bool(getattr(launcher_args, "no_reset", False)),
+    }
 
     print(
         f"[Selection] robot={robot_key}, task={task_key}, "

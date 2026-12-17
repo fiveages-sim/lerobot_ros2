@@ -30,7 +30,7 @@ CATALOG_N=0
 print_usage() {
   echo "用法: $0 [submodules [--all|路径...]|submodules-core|submodules-dex|update-submodules|"
   echo "      env [python版本]|install [--conda|--uv]|install-checked|install-motrix|install-grasp|"
-  echo "      install-plugins|install-lerobot|hug-env|doctor|"
+  echo "      install-plugins|install-lerobot|setup-train-env|setup-infer-env|hug-env|doctor|"
   echo "      set-backend conda|uv|install-uv|install-miniconda|"
   echo "      pypi-mirror|uv-mirror|conda-runtime|ros2-workspace [--all]|"
   echo "      fasim-isaac [--path <目录>] [--all]|shell-alias [--rc <文件>]|"
@@ -42,28 +42,30 @@ print_usage() {
   echo "  submodules <路径>  不交互，只初始化指定路径（可多个）"
   echo "  submodules-core    只初始化 ros2_robot_interface 与 robot_action_composer"
   echo "  submodules-dex     初始化 hug 与 wuji-retargeting（不递归嵌套 MuJoCo）"
-  echo "  update-submodules  将已检出的子模块更新到 origin/main（跳过未初始化）"
-  echo "  env                按 .fa-env.toml 的 backend 创建环境"
+  echo "  update-submodules  将已检出的子模块更新到跟踪分支最新提交（默认 origin/main，跳过未初始化）"
+  echo "  env                按配置的 backend 创建或刷新环境（uv 复用已有 venv 并刷新挂钩）"
   echo "  install            安装任务编排（interface + composer）。不含 viser / wuji-sdk / HUG"
   echo "  install-checked    按已检出子模块安装对应依赖（core / roboapi-fasim / fasim-motrix / dex）"
   echo "  install-motrix     可选：安装 fasim-motrix（editable + ros2 extra，固定 numpy<2）"
   echo "  install-grasp      可选：父仓环境安装 viser + wuji-sdk"
-  echo "  install-plugins    安装 PyTorch + PyPI lerobot + 插件包"
+  echo "  install-plugins    当前环境安装 LeRobot + 插件（会升级 NumPy；SDG 用独立环境）"
   echo "  install-lerobot    同 install-plugins"
+  echo "  setup-train-env    独立训练/导出环境（NumPy 2 + LeRobot 0.5.x）"
+  echo "  setup-infer-env    为训练环境补齐本地推理接口（不改编排环境）"
   echo "  hug-env            可选：HUG 独立 venv（Python 3.10）。权重可下，MANO 需自行注册"
   echo "  doctor             检查各模块是否就绪，并给出补齐命令（不安装）"
   echo "  all-motion         编排：core 子模块 + 环境 + install（不含灵巧手）"
   echo "  all-grasp          all-motion + dex 子模块 + install-grasp + hug-env"
-  echo "  all                all-motion + install-plugins（录制/推理；仍不含 HUG）"
+  echo "  all                all-motion + setup-train-env（仅 uv，不含 HUG 和推理接口）"
   echo
   echo "配置:"
-  echo "  set-backend        修改 .fa-env.toml 中 backend (conda/uv)"
+  echo "  set-backend        设置 backend (conda/uv)，优先写入已有的个人覆盖文件"
   echo "  install-uv         安装 uv 包管理器（https://astral.sh/uv/）"
   echo "  install-miniconda  安装 Miniconda 到 ~/miniconda3 并关闭 base 自动激活"
   echo "  pypi-mirror        配置 pip 使用 NJU PyPI 镜像"
   echo "  uv-mirror          配置 uv 使用清华 PyPI 镜像（backend=uv 时生效）"
-  echo "  ros2-workspace     写入 .fa-env.toml；按 backend 写 activate 挂钩；--all 则 conda+uv 都写"
-  echo "  fasim-isaac        配置 .fa-env.toml [fasim].isaac_root 并写入 activate 导出 FASIM_ISAAC_ROOT"
+  echo "  ros2-workspace     配置工作空间，按 backend 写 activate 挂钩，--all 同时配置 conda 和 uv"
+  echo "  fasim-isaac        配置 [fasim].isaac_root（优先写入已有个人覆盖）并写 activate 导出 FASIM_ISAAC_ROOT"
   echo "  shell-alias        向 ~/.bashrc（如存在 ~/.zshrc 也写入）安装 fasim-activate 一键激活函数"
   echo "  conda-runtime      写入 conda 运行时库挂钩（LD_LIBRARY_PATH/LD_PRELOAD）"
   echo
@@ -548,15 +550,14 @@ create_uv_env() {
   fi
 
   if [[ -f "${venv_path}/bin/activate" ]]; then
-    echo "虚拟环境已存在: $venv_path，跳过创建。"
-    return 0
+    echo "虚拟环境已存在: $venv_path，复用并刷新已配置的 ROS 2 / FaSim 挂钩。"
+  else
+    lr_env_create_uv_venv "$selected_python_version" "$venv_path" || return 1
+    echo ">>> uv 虚拟环境创建完成: $venv_path（隔离系统 Python 包）"
   fi
-
-  lr_env_create_uv_venv "$selected_python_version" "$venv_path"
-  echo ">>> uv 虚拟环境创建完成: $venv_path（--system-site-packages）"
   if [[ -n "${LR_ENV_ROS2_WORKSPACE:-}" || -n "${LR_ENV_FASIM_ISAAC_ROOT:-}" ]]; then
     lr_env_write_uv_ros2_hook "$venv_path" "$LR_ENV_ROS2_WORKSPACE" "$LR_ENV_FASIM_ISAAC_ROOT"
-    echo ">>> 已根据 .fa-env.toml 为 venv 写入 ROS2 / FaSim activate 挂钩。"
+    echo ">>> 已根据环境配置为 venv 写入 ROS2 / FaSim activate 挂钩。"
   else
     echo ">>> 提示: 执行 ./init.sh ros2-workspace 或 ./init.sh fasim-isaac 后，activate 会自动配置环境变量。"
   fi
@@ -910,6 +911,88 @@ install_motion_stack() {
   install_motion_projects
 }
 
+# 编排保留 NumPy 1.x；训练、v3 导出与无 cv_bridge 的推理使用独立环境。
+setup_train_env() {
+  lr_env_load_config "$ROOT_DIR"
+
+  if [[ "${LR_ENV_BACKEND:-}" != "uv" ]]; then
+    echo ">>> 训练环境目前只支持 uv backend（当前: ${LR_ENV_BACKEND:-未配置}）"
+    echo "    切 backend: ./init.sh set-backend uv"
+    return 1
+  fi
+
+  local venv_path
+  venv_path="$(lr_env_uv_train_venv_path)"
+
+  check_sdg_venv_paths || return 1
+  echo ">>> 创建训练环境: $venv_path（numpy 2 + PyPI lerobot）"
+  echo "    注意：此环境使用 NumPy 2；推理相机走 ROS2Camera 的无 cv_bridge 转换路径"
+  if [[ ! -x "$venv_path/bin/python" ]]; then
+    uv venv --python 3.12 "$venv_path" || return 1
+  fi
+
+  local py="$venv_path/bin/python"
+  echo ">>> 安装 PyTorch 2.7.1/cu128"
+  uv pip install --python "$py" \
+    torch==2.7.1 torchvision==0.22.1 torchaudio==2.7.1 \
+    --index-url https://download.pytorch.org/whl/cu128 || return 1
+
+  echo ">>> 安装 PyPI lerobot==${LR_ENV_LEROBOT_VERSION}"
+  uv pip install --python "$py" "lerobot==${LR_ENV_LEROBOT_VERSION}" || return 1
+
+  echo ">>> 验证"
+  env -u PYTHONPATH "$py" - <<'PYEOF' || return 1
+import numpy, torch, lerobot
+print(f"  numpy {numpy.__version__}  torch {torch.__version__}  cuda={torch.cuda.is_available()}")
+print(f"  lerobot {lerobot.__file__}")
+PYEOF
+
+  echo ">>> 完成。训练时: source $(lr_env_expand_path "$venv_path")/bin/activate"
+  echo "    日常编排仍用: source $(lr_env_uv_venv_path)/bin/activate"
+}
+
+check_sdg_venv_paths() {
+  local motion train
+  motion="$(realpath -m -- "$(lr_env_uv_venv_path)")" || return 1
+  train="$(realpath -m -- "$(lr_env_uv_train_venv_path)")" || return 1
+  if [[ "$motion" == "$train" ]]; then
+    echo ">>> [uv] venv 和 train_venv 不能指向同一目录" >&2
+    return 1
+  fi
+}
+
+# Reuse the training environment without changing the motion environment's NumPy ABI.
+setup_infer_env() {
+  lr_env_load_config "$ROOT_DIR"
+  if [[ "${LR_ENV_BACKEND:-}" != "uv" ]]; then
+    echo ">>> setup-infer-env 目前只支持 uv backend"
+    return 1
+  fi
+  check_sdg_venv_paths || return 1
+  local py="$(lr_env_uv_train_venv_path)/bin/python"
+  if [[ ! -x "$py" ]]; then
+    echo ">>> 先执行 ./init.sh setup-train-env"
+    return 1
+  fi
+  local project
+  for project in submodules/ros2_robot_interface submodules/robot_action_composer lerobot_robot_ros2 lerobot_camera_ros2; do
+    if [[ ! -f "$ROOT_DIR/$project/pyproject.toml" ]]; then
+      echo ">>> 缺少 $project；先初始化对应子模块"
+      return 1
+    fi
+  done
+  # ROS 包由 workspace 提供，不从 PyPI 安装。composer 的声明仍限制 NumPy 1.x；
+  # 此处只复用配置读取模块，保留训练环境 NumPy 2，启动前执行实际 import 检查。
+  uv pip install --python "$py" pyyaml || return 1
+  uv pip install --python "$py" --no-deps \
+    -e "$ROOT_DIR/submodules/ros2_robot_interface" \
+    -e "$ROOT_DIR/submodules/robot_action_composer" \
+    -e "$ROOT_DIR/lerobot_robot_ros2" \
+    -e "$ROOT_DIR/lerobot_camera_ros2" || return 1
+  echo ">>> 推理接口已安装。启动前 source ROS/运控 workspace，再激活训练环境。"
+  echo "    LEROBOT_ROS2_DISABLE_CV_BRIDGE=1；按 docs/TRAINING_AND_INFERENCE.md 检查实际 import。"
+}
+
 install_lerobot_stack() {
   lr_env_load_config "$ROOT_DIR"
   echo ">>> 使用 backend=$LR_ENV_BACKEND，安装 lerobot 相关（录制 / 推理 / 插件）"
@@ -936,7 +1019,7 @@ configure_ros2_workspace_source() {
   ws_input="${ws_input:-~/ros2_ws}"
   ws_stored="$ws_input"
   lr_env_set_ros2_workspace "$ws_stored"
-  echo ">>> 已写入 .fa-env.toml [ros2].workspace = $ws_stored"
+  echo ">>> 已配置 [ros2].workspace = $ws_stored"
 
   if [[ "$apply_all" -eq 0 ]]; then
     read -r -p "是否为 conda 与 uv 都写入 activate 挂钩？[y/N]: " hook_choice
@@ -1006,7 +1089,7 @@ configure_fasim_isaac_root() {
 
   isaac_stored="$isaac_input"
   lr_env_set_fasim_isaac_root "$isaac_stored"
-  echo ">>> 已写入 .fa-env.toml [fasim].isaac_root = $isaac_stored"
+  echo ">>> 已配置 [fasim].isaac_root = $isaac_stored"
 
   if [[ "$apply_all" -eq 0 && -t 0 && -t 1 && -z "${FASIM_ISAAC_NONINTERACTIVE:-}" ]]; then
     read -r -p "是否为 conda 与 uv 都写入 activate 挂钩？[y/N]: " hook_choice
@@ -1170,9 +1253,30 @@ run_all_grasp() {
 
 run_all_full() {
   local python_version="${1:-}"
+  lr_env_load_config "$ROOT_DIR"
+  if [[ "$LR_ENV_BACKEND" != uv ]]; then
+    echo ">>> all 包含独立训练环境，仅支持 uv。Conda 编排请用 all-motion。"
+    return 1
+  fi
+  check_sdg_venv_paths || return 1
   run_all_motion "$python_version"
-  install_lerobot_stack
+  # 不再往主环境装 PyPI lerobot（会把 numpy 升到 2，破坏 cv_bridge）。
+  # 改为创建独立的训练环境。
+  echo
+  echo ">>> 主编排环境已就绪；下面创建训练环境"
+  setup_train_env
 }
+
+# 两项 ROS 导入检查共用编排激活流程，避免从干净终端误报 rclpy 缺失。
+doctor_ros_python() (
+  set +u
+  local interpreter="$1"
+  shift
+  if [[ "$LR_ENV_BACKEND" == uv ]]; then
+    source "$(lr_env_uv_venv_path)/bin/activate" || exit 1
+  fi
+  "$interpreter" "$@"
+)
 
 doctor_modules() {
   local missing=0
@@ -1231,8 +1335,17 @@ doctor_modules() {
   if [[ -n "$py" ]]; then
     if "$py" -c "import importlib.metadata as m; m.version('robot-action-composer'); m.version('ros2-robot-interface')" >/dev/null 2>&1; then
       _doc_ok "已安装 interface + composer（motion-generation / ros2-stack）"
-      if ! "$py" -c "import ros2_robot_interface, robot_action_composer" >/dev/null 2>&1; then
-        _doc_miss "包已安装，但当前解释器导入失败。常见原因是没 source 到含自定义消息的 ROS 工作空间（例如 arms_ros2_control_msgs）。处理: ./init.sh ros2-workspace，或先 source 该工作空间再开终端"
+      # Exercise the same activation and lazy imports as motion-generation.
+      if ! doctor_ros_python "$py" - <<'PYROS'
+import inspect
+from arms_ros2_control_msgs.msg import WbcCurrentState
+print("  WbcCurrentState:", inspect.getfile(WbcCurrentState), flush=True)
+from robot_action_composer.ros_interface_utils import build_ros2_interface_from_robot_cfg
+PYROS
+      then
+        _doc_miss "编排接口导入失败。检查上方消息来源和工作空间版本。若缺少 BASE_TRACKING，请用 ./init.sh ros2-workspace 指向配套的已编译工作空间，再重新激活环境。"
+      else
+        _doc_ok "编排接口及 ROS 消息可导入"
       fi
     else
       _doc_miss "interface 或 composer 未装进当前环境 → ./init.sh install"
@@ -1252,7 +1365,7 @@ doctor_modules() {
     else
       _doc_miss "fasim-motrix → ./init.sh install-motrix （不用 Motrix 仿真可忽略）"
     fi
-    if "$py" -c "import rclpy" >/dev/null 2>&1; then
+    if doctor_ros_python "$py" -c "import rclpy" >/dev/null 2>&1; then
       _doc_ok "rclpy"
     else
       _doc_miss "rclpy。source ROS 2，或 ./init.sh ros2-workspace"
@@ -1295,15 +1408,17 @@ doctor_modules() {
 
   if grep -qF "# >>> lerobot_ros2 fasim-activate >>>" "${HOME}/.bashrc" 2>/dev/null; then
     _doc_ok "全局激活命令 fasim-activate（~/.bashrc）"
+  elif grep -qF "# >>> lerobot_ros2 fasim-activate >>>" "${HOME}/.zshrc" 2>/dev/null; then
+    _doc_ok "全局激活命令 fasim-activate（~/.zshrc）"
   else
-    _doc_miss "全局激活命令 fasim-activate → ./init.sh shell-alias"
+    _doc_miss "全局激活命令 fasim-activate → ./init.sh shell-alias （可选）"
   fi
 
   echo
   if [[ "$missing" -eq 0 ]]; then
     echo ">>> 已检查的项都在。"
   else
-    echo ">>> 有缺失项。只做任务编排时，忽略 hug / viser / wuji-sdk / MANO 那几行即可。"
+    echo ">>> 有缺失项。只做任务编排时，忽略 hug / viser / wuji-sdk / MANO / fasim-motrix / fasim-activate 那几行即可。"
   fi
   return 0
 }
@@ -1364,22 +1479,24 @@ build_main_menu() {
   MENU_N=0
 
   menu_add_header "[子模块]"
-  menu_add "submodules" "勾选并初始化子模块（默认 core；可加 dex / roboapi-fasim 等）"
-  menu_add "update-submodules" "更新已检出子模块到最新 main"
-  menu_add "install-checked" "安装已检出子模块对应依赖（core / roboapi-fasim / dex）"
+  menu_add "submodules" "勾选并初始化子模块（默认 core；可加 dex / roboapi-fasim / fasim-motrix 等）"
+  menu_add "update-submodules" "更新已检出子模块到跟踪分支最新提交（默认 main）"
+  menu_add "install-checked" "安装已检出子模块对应依赖（core / roboapi-fasim / fasim-motrix / dex）"
 
   menu_add_header "[环境与安装]"
-  menu_add "env" "按当前 backend 创建环境"
+  menu_add "env" "按当前 backend 创建或刷新环境"
   menu_add "install" "安装任务编排（interface + composer；不含灵巧手）"
   menu_add "install-motrix" "安装 fasim-motrix（Motrix 仿真桥接，可选）"
   menu_add "install-grasp" "安装抓取 extras（viser + wuji-sdk，可选）"
-  menu_add "install-lerobot" "安装 lerobot 相关（PyTorch + lerobot + 插件）"
+  menu_add "install-lerobot" "当前环境安装 LeRobot + 插件（会升级 NumPy；SDG 请用独立环境）"
+  menu_add "setup-train-env" "创建独立训练/导出环境"
+  menu_add "setup-infer-env" "补齐训练环境的推理接口"
   menu_add "hug-env" "配置 HUG 独立 venv（Python 3.10，可选）"
   menu_add "doctor" "检查各模块是否就绪"
 
   menu_add_header "[一键执行]"
   menu_add "all-motion" "任务编排（core + 环境 + 安装；不含灵巧手）"
-  menu_add "all" "任务编排 + lerobot"
+  menu_add "all" "任务编排 + 独立训练环境"
   menu_add "all-grasp" "任务编排 + 抓取 extras + HUG"
 
   menu_add_header "[配置]"
@@ -1547,6 +1664,12 @@ run_main_menu_choice() {
     install-lerobot)
       install_lerobot_stack
       ;;
+    setup-train-env|train-env)
+      setup_train_env
+      ;;
+    setup-infer-env|infer-env)
+      setup_infer_env
+      ;;
     hug-env)
       setup_hug_env
       ;;
@@ -1683,6 +1806,12 @@ main() {
       ;;
     uv-mirror)
       configure_uv_mirror
+      ;;
+    setup-train-env|train-env)
+      setup_train_env
+      ;;
+    setup-infer-env|infer-env)
+      setup_infer_env
       ;;
     hug-env)
       setup_hug_env

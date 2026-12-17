@@ -9,7 +9,9 @@ Play 之前把该机器人的 ROS variant 设为 `fiveages`。按下 Play 后，
 ```bash
 cd examples/IsaacSim
 # 仿真已在 Play，且 ROS=fiveages
-motion-generation --robot unitree_g1d --task-key pick_tube_full --scene lift
+motion-generation --workspace "$HOME/FaSim-Isaac/environment/fa-project-usd/Sinopec/2026-10 Test Tube Picking/motion/G1D" \
+  --robot unitree_g1d --task-key pick_tube_full --scene default \
+  --no-reset --no-ensure-ros2-stack
 ```
 
 编排进程需要 `use_sim_time:=true`，时间以仿真发出的 `/clock` 为准。物体位姿走 `/get_entity_state`，prim 是 `/World/room/scene/test_tube`。右手是 `arm: right`，对应 `/World/G1D/.../right_tcp/Dex1`。

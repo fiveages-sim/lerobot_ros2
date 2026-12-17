@@ -1,5 +1,7 @@
 # 文档索引
 
+当前 SDG/Isaac 内置运控接入先读 [SDG_INTEGRATION.md](SDG_INTEGRATION.md)。已有机器人配置时从缺失环节继续，不必重装完整环境。
+
 仓库入口是根目录 [README.md](../README.md)。克隆之后先看 [SETUP.md](SETUP.md)。仿真、运控和 W2 抓取的逐步操作在飞书：[从零部署](https://lcnnwa8es0bc.feishu.cn/wiki/QjCpwrpWMiCsUbkJ8iCcN7n4ncx)。
 
 ## 上手
@@ -31,6 +33,12 @@
 | [submodules/hug/docs/SETUP_LOCAL.md](../submodules/hug/docs/SETUP_LOCAL.md) | MANO 目录和模型下载 |
 
 LeRobot 从 PyPI 安装，版本在 `.fa-env.toml`。`submodules/lerobot` 不是本仓库的子模块。
+
+## 训练与推理
+
+| 文档 | 何时读 |
+|------|--------|
+| [TRAINING_AND_INFERENCE.md](TRAINING_AND_INFERENCE.md) | **要训 ACT 或跑推理**。已跑通的命令、两个必需参数（`push_to_hub=false` / `video_backend=pyav`）、环境划分（`.venv` vs `.venv-train`）、常见报错 |
 
 ## 参考实现笔记
 

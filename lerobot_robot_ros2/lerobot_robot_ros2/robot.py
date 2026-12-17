@@ -344,8 +344,17 @@ class ROS2Robot(Robot):
             joint_velocities = joint_state["velocities"]
             joint_efforts = joint_state["efforts"]
             self._refresh_joint_index_cache(joint_names)
-            
-            for joint_name in self.config.ros2_interface.joint_names:
+
+            # 配置列表与上报关节有交集时使用配置顺序，否则回退到实际关节。
+            # 部分匹配时，缺失关节会在下方告警并填零；调用方仍需核验
+            # observation schema，不能把占位名称或零值当作有效反馈。
+            configured = list(getattr(self.config.ros2_interface, "joint_names", []) or [])
+            if configured and (set(configured) & set(joint_names)):
+                targets = configured
+            else:
+                targets = list(joint_names)
+
+            for joint_name in targets:
                 idx = self._joint_name_to_index.get(joint_name)
                 if idx is not None:
                     obs_dict[f"{joint_name}.pos"] = joint_positions[idx]
@@ -406,10 +415,18 @@ class ROS2Robot(Robot):
                 obs_dict[f"{self.RIGHT_EE_PREFIX}.quat.w"] = 1.0
         
         # Capture images from cameras
+        #
+        # 超时取短一些：相机 56Hz（18ms/帧），20Hz 的推理循环每帧只需等到
+        # 下一帧即可。原来写死 300ms，一旦某帧没到就阻塞 300ms，
+        # 而 head 相机还有 depth 话题（再等一次），最坏 600ms —— 直接把
+        # 20Hz 循环拖成 1.4Hz（实测）。这里降到 100ms，且可通过
+        # config.camera_read_timeout_ms 覆盖。
+        cam_timeout_ms = float(getattr(
+            self.config, "camera_read_timeout_ms", 100.0) or 100.0)
         for cam_key, cam in self.cameras.items():
-            start = time.perf_counter()
+            _t_cam = time.perf_counter()
             try:
-                cam_data = cam.async_read(timeout_ms=300)
+                cam_data = cam.async_read(timeout_ms=cam_timeout_ms)
                 if isinstance(cam_data, dict):
                     for modality, value in cam_data.items():
                         if value is None:
@@ -427,7 +444,7 @@ class ROS2Robot(Robot):
                     obs_dict[f"{cam_key}.depth"] = None
                 else:
                     obs_dict[cam_key] = None
-            dt_ms = (time.perf_counter() - start) * 1e3
+            dt_ms = (time.perf_counter() - _t_cam) * 1e3
             logger.debug(f"{self} read {cam_key}: {dt_ms:.1f}ms")
         
         return obs_dict
@@ -451,29 +468,52 @@ class ROS2Robot(Robot):
         has_left_ee = any(k.startswith(f"{self.LEFT_EE_PREFIX}.") for k in action)
         has_right_ee = any(k.startswith(f"{self.RIGHT_EE_PREFIX}.") for k in action)
 
-        # Send left arm pose only when left ee keys are provided.
-        if has_left_ee:
-            left_pose = Pose()
-            left_pose.position.x = action.get(f"{self.LEFT_EE_PREFIX}.pos.x", 0.0)
-            left_pose.position.y = action.get(f"{self.LEFT_EE_PREFIX}.pos.y", 0.0)
-            left_pose.position.z = action.get(f"{self.LEFT_EE_PREFIX}.pos.z", 0.0)
-            left_pose.orientation.x = action.get(f"{self.LEFT_EE_PREFIX}.quat.x", 0.0)
-            left_pose.orientation.y = action.get(f"{self.LEFT_EE_PREFIX}.quat.y", 0.0)
-            left_pose.orientation.z = action.get(f"{self.LEFT_EE_PREFIX}.quat.z", 0.0)
-            left_pose.orientation.w = action.get(f"{self.LEFT_EE_PREFIX}.quat.w", 1.0)
-            self.ros2_interface.send_end_effector_target(left_pose)
+        def _pose_from(prefix: str) -> Pose:
+            p = Pose()
+            p.position.x = action.get(f"{prefix}.pos.x", 0.0)
+            p.position.y = action.get(f"{prefix}.pos.y", 0.0)
+            p.position.z = action.get(f"{prefix}.pos.z", 0.0)
+            p.orientation.x = action.get(f"{prefix}.quat.x", 0.0)
+            p.orientation.y = action.get(f"{prefix}.quat.y", 0.0)
+            p.orientation.z = action.get(f"{prefix}.quat.z", 0.0)
+            p.orientation.w = action.get(f"{prefix}.quat.w", 1.0)
+            return p
 
-        # Create and send right arm pose (if dual-arm keys provided)
-        if self._is_dual_arm_enabled() and has_right_ee:
-            right_pose = Pose()
-            right_pose.position.x = action.get(f"{self.RIGHT_EE_PREFIX}.pos.x", 0.0)
-            right_pose.position.y = action.get(f"{self.RIGHT_EE_PREFIX}.pos.y", 0.0)
-            right_pose.position.z = action.get(f"{self.RIGHT_EE_PREFIX}.pos.z", 0.0)
-            right_pose.orientation.x = action.get(f"{self.RIGHT_EE_PREFIX}.quat.x", 0.0)
-            right_pose.orientation.y = action.get(f"{self.RIGHT_EE_PREFIX}.quat.y", 0.0)
-            right_pose.orientation.z = action.get(f"{self.RIGHT_EE_PREFIX}.quat.z", 0.0)
-            right_pose.orientation.w = action.get(f"{self.RIGHT_EE_PREFIX}.quat.w", 1.0)
-            self.ros2_interface.send_right_end_effector_target(right_pose)
+        left_pose = _pose_from(self.LEFT_EE_PREFIX) if has_left_ee else None
+        right_pose = (_pose_from(self.RIGHT_EE_PREFIX)
+                      if (self._is_dual_arm_enabled() and has_right_ee) else None)
+
+        # ---- 下发末端目标：**用 live_replay 验证过的路径** ----
+        #
+        # 三条候选路径，实测只有第一条可靠：
+        #
+        #   ✅ `arm_handler.send_target(pose)`
+        #      → 话题 ``/left_target`` / ``/right_target``
+        #      → 消息 ``geometry_msgs/Pose``（**无 stamp、无 frame_id**）
+        #      → **这正是 sdg 的 `live_replay --drive ee` 用的，你实测通过**
+        #
+        #   ~ `arm_handler.send_target_stamped(frame_id, pose)`
+        #      → ``/left_target/stamped`` + ``PoseStamped``
+        #      → 编排（single_arm.pick）走这条；但机器人是否响应取决于
+        #        运控是否订阅了 stamped 话题（可能没订阅）
+        #
+        #   ❌ `iface.send_dual_arm_target_stamped(...)`
+        #      → ``/dual_target/stamped`` + ``nav_msgs/Path``
+        #      → 我一开始误用的，运控不响应（400 帧只掉 8.8mm 是重力）
+        #
+        # 教训：有已验证可用的路径时，不要因为"新 API 看起来更正式"就换。
+        iface = self.ros2_interface
+
+        def _send_one(handler, pose) -> None:
+            if handler is None or pose is None:
+                return
+            if hasattr(handler, "send_target"):
+                handler.send_target(pose)          # ← 与 live_replay 一致
+            elif hasattr(iface, "send_end_effector_target"):
+                iface.send_end_effector_target(pose)
+
+        _send_one(getattr(iface, "left_arm_handler", None), left_pose)
+        _send_one(getattr(iface, "right_arm_handler", None), right_pose)
         
         # Send gripper command(s) if provided and gripper is enabled
         if self.config.ros2_interface.gripper_enabled:
@@ -490,14 +530,13 @@ class ROS2Robot(Robot):
     
     def disconnect(self) -> None:
         """Disconnect from the robot and cleanup resources."""
-        if not self.is_connected:
-            raise DeviceNotConnectedError(f"{self} is not connected")
-        
-        # Disconnect cameras
+        # SIGINT may disconnect one camera before cleanup begins. Do not let
+        # aggregate is_connected skip cleanup of the remaining resources.
         for cam in self.cameras.values():
-            cam.disconnect()
-        
-        # Disconnect ROS 2 interface
-        self.ros2_interface.disconnect()
+            if cam.is_connected:
+                cam.disconnect()
+
+        if self.ros2_interface.is_connected:
+            self.ros2_interface.disconnect()
         
         logger.info(f"Disconnected {self}")
